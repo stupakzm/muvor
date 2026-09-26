@@ -216,7 +216,17 @@ fn serve_on(
                     // `Broken pipe (os error 32)` as a fault to be fixed
                     // before new work could start (2026-08-25). A watchdog
                     // that reports normal operation trains you to skim it.
-                    if !is_hangup(&e) {
+                    //
+                    // `REQUEST_TIMEOUT` expiring is the opposite: not
+                    // ordinary, and not to be read as a raw `os error 11`
+                    // either — errscan should record it in words once, not
+                    // as a puzzle.
+                    if is_request_timeout(&e) {
+                        eprintln!(
+                            "muvor daemon: a client connected and sent no request within {} s — dropped",
+                            REQUEST_TIMEOUT.as_secs()
+                        );
+                    } else if !is_hangup(&e) {
                         eprintln!("muvor daemon: {e}");
                     }
                 }
@@ -245,14 +255,52 @@ fn is_hangup(e: &ipc::Error) -> bool {
         io.kind(), BrokenPipe | ConnectionReset | UnexpectedEof))
 }
 
+/// Did `REQUEST_TIMEOUT` expire, rather than the client hanging up?
+///
+/// A blocking read past its `SO_RCVTIMEO` deadline surfaces as
+/// `WouldBlock` on Linux and `TimedOut` on some other Unixes; both mean the
+/// same thing here, so both are matched. This must stay disjoint from
+/// `is_hangup` — a connect-and-say-nothing client that outlasts the clock is
+/// not the same fault as one that closes politely, and collapsing them would
+/// make the one case this fix exists for invisible again.
+fn is_request_timeout(e: &ipc::Error) -> bool {
+    use std::io::ErrorKind::{TimedOut, WouldBlock};
+    matches!(e, ipc::Error::Io(io) if matches!(io.kind(), WouldBlock | TimedOut))
+}
+
+/// How long a client gets to *start* a request before `handle` gives up on
+/// it. `ipc::read_request` had no timeout before this, and the accept loop
+/// serves one client at a time (by design, see the module comment) — so a
+/// client that connects and never finishes a frame does not just fail its
+/// own request, it freezes every request after it, including the hotkey
+/// listener's, which reaches this same loop through `run_remote`. Two
+/// seconds is far longer than a frame this small ever takes to arrive over a
+/// local socket and far shorter than the wait it must not be confused with:
+/// a hint can hold this same connection open for up to 60 s once the request
+/// has actually been read (movement mode's deadman), which is why this
+/// timeout is cleared the moment `read_request` returns and never reapplied.
+const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 fn handle(stream: UnixStream, session: &mut Option<crate::Session>) -> Result<(), ipc::Error> {
     let mut reader = stream.try_clone().map_err(ipc::Error::Io)?;
+    // `SO_RCVTIMEO` belongs to the socket, not the file descriptor: `reader`
+    // and `stream` are two descriptors over the one description that
+    // `try_clone` made, and a timeout set on either is visible on both
+    // (checked directly — set on a clone, read back on the original, and
+    // the reverse — before trusting it here). Set on `reader` because that
+    // is the handle doing the read.
+    reader.set_read_timeout(Some(REQUEST_TIMEOUT)).map_err(ipc::Error::Io)?;
     let request = match ipc::read_request(&mut reader) {
         Ok(r) => r,
         // Connected and said nothing: that is `is_running`'s probe.
         Err(ipc::Error::Closed) => return Ok(()),
         Err(e) => return Err(e),
     };
+    // The request is in hand; nothing in the rest of `handle` reads from the
+    // client again, but a hint's response can take up to 60 s to finish
+    // sending, and that wait must not be timed by a deadline meant for the
+    // request frame alone.
+    reader.set_read_timeout(None).map_err(ipc::Error::Io)?;
 
     let mut out = stream;
     match request {
@@ -435,5 +483,35 @@ mod tests {
     fn an_ordinary_failure_keeps_the_session() {
         assert_eq!(failed_dependency("no targets in this window"), None);
         assert_eq!(failed_dependency("the overlay reported 'zz'"), None);
+    }
+
+    /// The fault this task exists to fix: a client that connects and sends
+    /// nothing must not freeze `handle` forever — it must give up inside
+    /// `REQUEST_TIMEOUT` and return an error, not hang the thread the accept
+    /// loop runs on.
+    #[test]
+    fn a_silent_client_is_dropped_within_the_timeout() {
+        let (accepted, _peer_kept_open) = UnixStream::pair().expect("socketpair");
+        let start = std::time::Instant::now();
+        let result = handle(accepted, &mut None);
+        let elapsed = start.elapsed();
+        assert!(result.is_err(), "a silent client must not be read as success");
+        assert!(elapsed < std::time::Duration::from_secs(3), "took {elapsed:?}, longer than the 2 s timeout allows");
+    }
+
+    /// The timeout must not cost the ordinary case anything: a client that
+    /// sends a real request still gets a real answer, with no session
+    /// needed for `Ping`.
+    #[test]
+    fn a_prompt_ping_is_still_answered() {
+        let (accepted, mut peer) = UnixStream::pair().expect("socketpair");
+        ipc::send_request(&mut peer, &Request::Ping).expect("send Ping");
+
+        handle(accepted, &mut None).expect("Ping must succeed with no session");
+
+        match ipc::read_response(&mut peer).expect("read Pong") {
+            Response::Pong { .. } => {}
+            other => panic!("expected Pong, got {other:?}"),
+        }
     }
 }
