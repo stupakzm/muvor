@@ -2640,30 +2640,38 @@ fn hint(
     let (mut labels, mut placements) = (asm.labels.clone(), std::mem::take(&mut asm.placements));
     let mut hints = std::mem::take(&mut asm.hints);
     let (go_deep, t_deep, t_label) = (asm.deep, asm.t_deep, asm.t_label);
-    let t_draw = std::time::Instant::now();
-    session.shell.show(&hints)?;
-    let t_draw = t_draw.elapsed();
-    let to_labels = t_start.elapsed();
 
     // **The keyboard is one stream from here to the end of movement mode.**
     //
     // `Shell::wait` builds a `MessageStream` per call and drops it on the
     // way out, and a stream that is not open does not receive: every signal
-    // the extension emits between two calls is gone. That was invisible
-    // while the only signal was `Typed` — nothing is emitted between one
-    // wait and the label — and it broke the hold gesture, because a hold
-    // hands the keyboard over *in the same call that emits `TypedHold`*
-    // (extension `_resolve`), so `KeyDown`/`KeyUp` start arriving while
-    // muvor is still in §4.5's validation, §4.5b's capture and the
-    // `MOVE_ABS`. All of it fell on the floor. Opening the stream once, here,
-    // and carrying it through the Tab loop and into `movement_mode` means
-    // the D-Bus queue holds those keys until the loop is ready to read them.
+    // the extension emits while nothing is listening is gone. That was
+    // invisible while the only signal was `Typed` — nothing is emitted
+    // between one wait and the label — and it broke the hold gesture,
+    // because a hold hands the keyboard over *in the same call that emits
+    // `TypedHold`* (extension `_resolve`), so `KeyDown`/`KeyUp` start
+    // arriving while muvor is still in §4.5's validation, §4.5b's capture
+    // and the `MOVE_ABS`. All of it fell on the floor. Opening the stream
+    // once, here, and carrying it through the Tab loop and into
+    // `movement_mode` means the D-Bus queue holds those keys until the loop
+    // is ready to read them.
     //
-    // It is opened *after* `to_labels` is taken so §5.2's number keeps
-    // measuring what §5.2 budgets, and before anything a human could react
-    // to — one `AddMatch` round trip against an overlay that still has to
-    // paint.
+    // This used to open *after* `Show`, timed cleanly outside `to_labels` —
+    // and that was the same bug in a second place. In the fallback modes
+    // (`~/.local/state/muvor/use-modal`, `use-accels`) the extension's
+    // `Show` emits `Cancelled` *synchronously*, before `ShowMarked` even
+    // replies, when the grab it needs fails. A stream opened after `show()`
+    // returns has already missed a signal that went by before the call it
+    // was waiting on came back — the same "not open yet" gap as the hold,
+    // just moved earlier. So it opens first, before anything can emit,
+    // which costs `to_labels` one local `AddMatch` round trip against the
+    // session bus (no network, no compositor) that it did not pay before.
     let mut keys = session.shell.keys()?;
+
+    let t_draw = std::time::Instant::now();
+    session.shell.show(&hints)?;
+    let t_draw = t_draw.elapsed();
+    let to_labels = t_start.elapsed();
 
     say!(out);
     say!(out, "timings (ms)     — §5.2 budgets 50, targets 15");
