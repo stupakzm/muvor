@@ -93,46 +93,81 @@ pub fn serve() -> Fallible {
 /// A thread rather than a select loop because `wait_hotkey` blocks on the
 /// bus and the accept loop blocks on the socket, and neither has any state
 /// the other wants.
+///
+/// **It retries until the extension answers, and forever after.** The first
+/// version gave up on one failed connect, and at login it always lost the
+/// race: the unit starts before gnome-shell has loaded extensions, so
+/// `connect` timed out, the thread returned, and the hotkey drew nothing for
+/// the rest of the session while every check read healthy (2026-09-25,
+/// ERRORS.md). The session never had this bug because it retries per
+/// request; this thread has no request to retry on, so it retries on a clock.
 fn spawn_hotkey_listener() {
-    std::thread::spawn(|| {
+    std::thread::spawn(|| loop {
+        let shell = connect_until_reachable();
+        listen_for_hotkeys(&shell);
+        // The connection died under us. Reconnect rather than stop: a dead
+        // listener is invisible from outside, which is how this was found.
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    });
+}
+
+/// Connect, retrying with a capped backoff. Says so once when it starts
+/// failing and once when it recovers, so the journal is not a line every
+/// few seconds and errscan records the fault exactly once.
+fn connect_until_reachable() -> crate::shell::Shell {
+    let mut delay = std::time::Duration::from_millis(500);
+    let mut failing = false;
+    loop {
         // Its own connection: signals are broadcast, so this subscription
         // and the one `hint` uses for `Typed` coexist without either
         // stealing from the other.
-        let shell = match crate::shell::Shell::connect() {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("muvor daemon: no hotkey listener ({e})");
-                eprintln!("  the hotkey will draw nothing until the extension is reachable");
-                return;
+        match crate::shell::Shell::connect() {
+            Ok(s) => {
+                if failing {
+                    println!("hotkey listener connected — the extension answered");
+                }
+                return s;
             }
-        };
-        loop {
-            match shell.wait_hotkey() {
-                Ok(()) => {
-                    // Output goes nowhere: nobody is reading a terminal when
-                    // the hotkey is what started this. Failures are logged
-                    // because the journal is the only place they could show.
-                    let mut sink = std::io::sink();
-                    let request = Request::Hint {
-                        after: 0,
-                        dry_run: false,
-                        explain: false,
-                        measure: false,
-                        deep: false,
-                    };
-                    if let Some(Err(e)) = crate::service::run_remote(&request, &mut sink) {
-                        eprintln!("muvor daemon: hotkey hint failed: {e}");
-                    }
+            Err(e) => {
+                if !failing {
+                    eprintln!("muvor daemon: no hotkey listener yet ({e}) — retrying");
+                    failing = true;
                 }
-                Err(e) => {
-                    // The bus went away, which is the session ending. Say so
-                    // once and stop, rather than spinning on a dead socket.
-                    eprintln!("muvor daemon: hotkey listener stopped: {e}");
-                    return;
-                }
+                std::thread::sleep(delay);
+                delay = (delay * 2).min(std::time::Duration::from_secs(10));
             }
         }
-    });
+    }
+}
+
+fn listen_for_hotkeys(shell: &crate::shell::Shell) {
+    loop {
+        match shell.wait_hotkey() {
+            Ok(()) => {
+                // Output goes nowhere: nobody is reading a terminal when
+                // the hotkey is what started this. Failures are logged
+                // because the journal is the only place they could show.
+                let mut sink = std::io::sink();
+                let request = Request::Hint {
+                    after: 0,
+                    dry_run: false,
+                    explain: false,
+                    measure: false,
+                    deep: false,
+                };
+                if let Some(Err(e)) = crate::service::run_remote(&request, &mut sink) {
+                    eprintln!("muvor daemon: hotkey hint failed: {e}");
+                }
+            }
+            Err(e) => {
+                // The bus went away. Said once; the caller reconnects,
+                // with the backoff in `connect_until_reachable`, so a
+                // bus that stays gone is a quiet retry and not a spin.
+                eprintln!("muvor daemon: hotkey listener lost the bus ({e}) — reconnecting");
+                return;
+            }
+        }
+    }
 }
 
 /// The accept loop, once the announce flag has been dealt with.
