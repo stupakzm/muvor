@@ -700,6 +700,12 @@ export default class MuvorExtension extends Extension {
      */
     _onOverlayKey(event, down) {
         const symbol = event.get_key_symbol();
+        /* The hardware keycode, not the keysym: a shifted press and its own
+         * release can carry different keysyms (`A` down, `a` up, if Shift
+         * lifts first) while the keycode — the physical key — never changes.
+         * Used below to tell a label's own completing key apart from any
+         * other key that happens to come up while it is pending. */
+        const keycode = event.get_key_code();
 
         /* **The keyboard repeating a key is not a second press of it, and
          * since v10 that is a fact rather than a guess.** Clutter sets
@@ -765,9 +771,21 @@ export default class MuvorExtension extends Extension {
 
         /* A release while a label is pending is that label's last key coming
          * up: nothing else can reach this actor, because it holds the key
-         * focus. **This is the measurement v7 could not make.** */
+         * focus. **This is the measurement v7 could not make.**
+         *
+         * But "a release arrived" and "the completing key's release arrived"
+         * are not the same fact. Natural rollover — `a` down, `s` down,
+         * `s` completes "as", `a` comes up a few ms later because it was
+         * pressed first — puts a *different* key's release here first, and
+         * until now that release resolved the label as a tap on the spot: a
+         * click fired inside HOLD_MS while the completing key (`s`) was
+         * still held, so a deliberate hold read as a tap. Compare against
+         * the key that actually completed it and let every other release
+         * fall through unresolved. Playtest never saw this:
+         * every injected scenario lifts one key before pressing the next, so
+         * no two keys have ever overlapped in the harness. */
         if (!down) {
-            if (this._pending)
+            if (this._pending && keycode === this._pending.keycode)
                 this._resolve(false);
             return Clutter.EVENT_STOP;
         }
@@ -799,7 +817,7 @@ export default class MuvorExtension extends Extension {
         } else {
             const ch = String.fromCharCode(Clutter.keysym_to_unicode(symbol));
             if (ch && ch !== '\0')
-                this._typeChar(ch);
+                this._typeChar(ch, keycode);
         }
         return Clutter.EVENT_STOP;
     }
@@ -1123,8 +1141,14 @@ export default class MuvorExtension extends Extension {
     }
 
     /** A label character. Unchanged from the modal-grab version — this is
-     *  the part that decides when a label is complete, and it was correct. */
-    _typeChar(ch) {
+     *  the part that decides when a label is complete, and it was correct.
+     *
+     *  `keycode` is only ever set by `_onOverlayKey` — the
+     *  accelerator path (`_onAccel`, the `use-accels` fuse) has no keycode
+     *  to give, because it learns the character from which accelerator
+     *  fired, not from a raw event. That path has no release event to match
+     *  it against either, so an unset keycode there costs nothing. */
+    _typeChar(ch, keycode) {
         const typed = this._typed + ch;
 
         /* The shell knows only string prefixes — never which label is
@@ -1140,7 +1164,7 @@ export default class MuvorExtension extends Extension {
         this._typed = typed;
         const exact = matches.find(t => t[4] === typed);
         if (exact && matches.length === 1) {
-            this._complete(exact[4]);
+            this._complete(exact[4], keycode);
             return;
         }
         this._repaint();
@@ -1151,22 +1175,26 @@ export default class MuvorExtension extends Extension {
      *  with an answer rather than a guess.
      *
      *  Three ways this ends and all of them end it:
-     *    - the ' prefix was armed  -> movement mode, no waiting at all
-     *    - the key comes up        -> a tap. The user's own finger, 40-120 ms
+     *    - the ' prefix was armed        -> movement mode, no waiting at all
+     *    - *that* key comes up           -> a tap. The user's own finger,
+     *                                       40-120 ms (not just
+     *                                       any release — rollover means an
+     *                                       earlier key's release can arrive
+     *                                       first, and it does not count)
      *    - HOLD_MS with the key still down -> a hold
      *
      *  v7 had a fourth: "nobody is watching this key, so call it a tap".
      *  That was the only one that ever fired, because the key it needed to
      *  watch was consumed by mutter before any stage signal existed (§12.13).
      *  Holding the key focus removes the case rather than tuning it. */
-    _complete(label) {
+    _complete(label, keycode) {
         if (this._armed) {
             this._armed = false;
             this._enterKeyGrab();
             this._emitTypedHold(label);
             return;
         }
-        this._pending = {label, timer: null};
+        this._pending = {label, timer: null, keycode};
         this._pending.timer = GLib.timeout_add(
             GLib.PRIORITY_DEFAULT, HOLD_MS, () => {
                 if (this._pending)

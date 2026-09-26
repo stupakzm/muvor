@@ -16,6 +16,8 @@
 #                                        for an action key, the way a hand does
 #   bash tools/playtest.sh free          check 3: free mode, hjkl, real motion
 #   bash tools/playtest.sh repeat        §12.16: a held action key is ONE click
+#   bash tools/playtest.sh roll-hold     rollover, held past HOLD_MS
+#   bash tools/playtest.sh roll-tap      rollover, released as a tap
 #   bash tools/playtest.sh keys TOKENS   anything else (see playtest.py)
 #   bash tools/playtest.sh down          stop everything
 #
@@ -176,7 +178,7 @@ down)
     echo "playtest: down"
     ;;
 
-tap|hold|race|free|repeat|keys)
+tap|hold|race|free|repeat|roll-hold|roll-tap|keys)
     [ -f "$BUSFILE" ] || { echo "playtest: not up — bash tools/playtest.sh up"; exit 1; }
     eval "$(nested_env)"
     : > "$RT/uictl.log"
@@ -213,6 +215,24 @@ tap|hold|race|free|repeat|keys)
       # other scenario here avoids.
       repeat) SCEN=(--on-show 'tap:{c0} hold:{c1}:220 wait:400
                                hold:d:700 wait:300 tap:Tab' wait:100)
+            CMD=(muvor hint) ;;
+      # Rollover. Every scenario above lifts each key before the next
+      # goes down — `tap`, `hold` and `race` all release `{c0}` before
+      # pressing `{c1}` — so none of them ever exercised natural rollover:
+      # press `{c0}`, press `{c1}` (the label completes on `{c1}`'s press),
+      # and `{c0}`'s own release arriving late while `{c1}` is still held.
+      # That is why the fault was invisible to this harness; it was found
+      # by reading `_onOverlayKey` on 2026-09-26. `roll-hold` keeps `{c1}` down past
+      # HOLD_MS after `{c0}` releases first: expect movement mode, same
+      # verdict as `hold`. `roll-tap` releases `{c1}` inside HOLD_MS: expect
+      # a tap, same verdict as `tap`. Before the fix both printed the same
+      # wrong thing — `{c0}`'s release resolved the label as a tap on the
+      # spot, regardless of what `{c1}` was doing.
+      roll-hold) SCEN=(--on-show 'down:{c0} down:{c1} wait:20 up:{c0} wait:230 up:{c1}'
+                        wait:400 hold:l:600 wait:200 tap:Tab)
+            CMD=(muvor hint) ;;
+      roll-tap) SCEN=(--on-show 'down:{c0} down:{c1} wait:20 up:{c0} wait:40 up:{c1}'
+                       wait:1500)
             CMD=(muvor hint) ;;
       keys) shift; SCEN=("$@") ; CMD=(true) ;;
     esac
