@@ -220,10 +220,11 @@ fn serve_on(
                     // `REQUEST_TIMEOUT` expiring is the opposite: not
                     // ordinary, and not to be read as a raw `os error 11`
                     // either — errscan should record it in words once, not
-                    // as a puzzle.
+                    // as a puzzle. "timed out" is in errscan's `ERR_RE`; the
+                    // first wording matched nothing there and was invisible.
                     if is_request_timeout(&e) {
                         eprintln!(
-                            "muvor daemon: a client connected and sent no request within {} s — dropped",
+                            "muvor daemon: request timed out — a client connected and sent nothing within {} s; dropped",
                             REQUEST_TIMEOUT.as_secs()
                         );
                     } else if !is_hangup(&e) {
