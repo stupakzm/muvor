@@ -1,12 +1,7 @@
 #!/usr/bin/env bash
-# start — the first thing to run in a session. Everything the old
-# `~/curcom.txt 0` did, in the repo where it belongs.
+# start — the first thing to run in a session: units, checks, errscan.
 #
 #   bash tools/start.sh
-#
-# ~/curcom.txt WAS the muvor runbook and is NOT any more — it was replaced on
-# 2026-08-24 with a DaVinci Resolve script. The old text is at
-# ~/curcom.muvor.bak.txt. Do not run `bash ~/curcom.txt 0` expecting muvor.
 #
 # This is idempotent and starts nothing that is already running.
 

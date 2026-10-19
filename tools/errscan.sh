@@ -29,7 +29,7 @@
 
 set -uo pipefail
 
-REPO="${MUVOR_REPO:-/media/stupakzm/X9 Pro/repos/muvor}"
+REPO="${MUVOR_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/muvor"
 SEEN="$STATE/errscan.seen"
 STAMP="$STATE/errscan.stamp"

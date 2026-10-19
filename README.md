@@ -146,4 +146,4 @@ because the files are missing by accident.
 
 ## License
 
-See [`Cargo.toml`](Cargo.toml).
+MIT. See [LICENSE](LICENSE).
