@@ -2297,6 +2297,20 @@ fn calibrate_cmd() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// D18 trial: tier 2 runs on every hint unless the state dir holds the
+/// marker file that restores tier-1-first.
+const TIER1_MARKER: &str = "tier1-only";
+
+fn tier1_only() -> bool {
+    std::env::var_os("HOME")
+        .map(|h| tier1_only_at(&std::path::Path::new(&h).join(".local/state/muvor")))
+        .unwrap_or(false)
+}
+
+fn tier1_only_at(dir: &std::path::Path) -> bool {
+    dir.join(TIER1_MARKER).exists()
+}
+
 /// The loop (M5): focused window → labels → keystroke → validate → click.
 ///
 /// Written as a command before it is a daemon, deliberately: every step is
@@ -2518,6 +2532,7 @@ fn hint(
     let ipc::Request::Hint { after, dry_run, explain, measure, deep } = parse_hint(args)? else {
         unreachable!("parse_hint returns a Hint")
     };
+    let deep = deep || !tier1_only();
 
     if after > 0 {
         say!(out, "waiting {after}s — focus the window you want hinted");
@@ -3872,6 +3887,23 @@ fn apply_motion(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tier1_only_present() {
+        let d = std::env::temp_dir().join(format!("muvor-t1-yes-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(TIER1_MARKER), "").unwrap();
+        assert!(tier1_only_at(&d));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn tier1_only_absent() {
+        let d = std::env::temp_dir().join(format!("muvor-t1-no-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(!tier1_only_at(&d));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     /// ---- §12.16: the key nobody presses twice ------------------------
     ///
