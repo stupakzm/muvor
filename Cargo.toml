@@ -2,6 +2,8 @@
 name = "muvor"
 version = "0.1.0"
 description = "Keyboard-driven pointer control for Linux."
+repository = "https://github.com/stupakzm/muvor"
+readme = "README.md"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
