@@ -83,8 +83,6 @@ normative for this crate; section numbers in `crates/muvor-uictl` refer to
 it. `crates/muvor-uictl/tests/vectors.rs` runs against uictl's own
 conformance vectors, so the two projects cannot silently drift apart.
 
-For development without the real broker, `tools/fake-uictld.py` stands in.
-
 ## Targeting
 
 Two modes:
@@ -130,7 +128,7 @@ Service units for `muvor-daemon` and `uictld` are in
 | `crates/muvor-atspi/` | accessibility-tree reading |
 | `crates/muvor-uictl/` | uictl client — wire format and validation |
 | `extension/` | GNOME Shell extension (overlay, grab, capture) |
-| `tools/` | `fake-uictld.py`, playtest harness, benchmarks, error scanner |
+| `tools/` | webtest harness (`webtest.py` + `webtest.html`), security check, benchmarks, error scanner |
 | `measurements/` | latency and detection numbers |
 | `packaging/` | systemd units |
 

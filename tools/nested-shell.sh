@@ -22,11 +22,11 @@
 # so the hotkey, Tab-to-deepen and free mode's keys are unreachable from here.
 # Every D-Bus method and every signal muvor emits *itself* is testable.
 #
-# **`tools/playtest.sh` lifts that restriction** (2026-08-25). mutter injects
-# keys into its own session over org.gnome.Mutter.RemoteDesktop, so pointed
-# at THIS shell's private bus it presses real keys at it — the hotkey, labels,
-# Tab, tap versus hold, Escape. Use that when the question involves a key;
-# use this when it does not, because this is much faster to start.
+# **`tools/webtest.py` is where keys are tested** (2026-11-30). It presses
+# them on the real session over org.gnome.Mutter.RemoteDesktop, at a page of
+# tasks in a throwaway LibreWolf, and asserts where each click landed. Use it
+# when the question involves a key; use this when it does not, because this
+# needs no free desktop.
 set -u
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 DST="$HOME/.local/share/gnome-shell/extensions/muvor@muvor.local"

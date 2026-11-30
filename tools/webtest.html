@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>muvor webtest</title>
+<!--
+  The page tools/webtest.py drives muvor at. Every target carries `data-t`;
+  the page reports where each one is on screen and every input event it
+  sees, and the driver decides pass or fail. The page itself judges nothing:
+  a click on the wrong element is just an event, and the driver fails the
+  task for it (§4.5 — a wrong click is the one unrecoverable outcome).
+-->
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px; font: 15px/1.4 sans-serif; background: #f4f4f1; color: #222;
+         display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; }
+  section { background: #fff; border: 1px solid #ccc; border-radius: 6px; padding: 14px; }
+  h2 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; color: #666; }
+  button, input, a { font: inherit; }
+  button { padding: 6px 12px; margin: 3px; }
+  .icon { width: 34px; height: 34px; padding: 0; font-size: 18px; }
+  .tiny { width: 14px; height: 14px; padding: 0; margin: 8px; font-size: 9px; }
+  [role=tab] { border: 1px solid #aaa; background: #eee; padding: 6px 14px; cursor: pointer; }
+  [role=tab][aria-selected=true] { background: #fff; border-bottom-color: #fff; font-weight: bold; }
+  #menu { display: none; position: absolute; background: #fff; border: 1px solid #888;
+          box-shadow: 0 4px 10px #0003; padding: 4px 0; z-index: 5; }
+  #menu.open { display: block; }
+  [role=menuitem] { display: block; padding: 6px 22px; cursor: pointer; }
+  #list { height: 180px; overflow-y: scroll; border: 1px solid #aaa; }
+  #list div { padding: 6px 10px; border-bottom: 1px solid #eee; }
+  .zone { height: 70px; border: 2px dashed #999; display: grid; place-items: center; user-select: none; }
+  #track { position: relative; height: 40px; background: #ddd; border-radius: 20px; }
+  #knob { position: absolute; left: 0; top: 0; width: 40px; height: 40px; border-radius: 20px;
+          background: #357; touch-action: none; }
+  canvas { display: block; }
+  #status { grid-column: 1 / -1; font: 13px monospace; color: #555; }
+</style>
+</head>
+<body>
+
+<section>
+  <h2>Buttons</h2>
+  <button data-t="b-save">Save</button>
+  <button data-t="b-cancel">Cancel</button>
+  <button data-t="b-delete">Delete</button>
+  <button data-t="ib-star" class="icon" aria-label="Star">★</button>
+  <button data-t="ib-bell" class="icon" aria-label="Notifications">🔔</button>
+  <button data-t="tiny-x" class="tiny" aria-label="Close">x</button>
+</section>
+
+<section>
+  <h2>Links</h2>
+  <p><a data-t="a-docs" href="#docs">Documentation</a> ·
+     <a data-t="a-help" href="#help">Help centre</a> ·
+     <a data-t="a-about" href="#about">About</a></p>
+</section>
+
+<section>
+  <h2>Choices</h2>
+  <label><input data-t="cb-wifi" type="checkbox"> Wi-Fi</label>
+  <label><input data-t="cb-bt" type="checkbox"> Bluetooth</label><br>
+  <label><input data-t="r-low" type="radio" name="q"> Low</label>
+  <label><input data-t="r-medium" type="radio" name="q"> Medium</label>
+  <label><input data-t="r-high" type="radio" name="q"> High</label>
+</section>
+
+<section>
+  <h2>Fields</h2>
+  <input data-t="in-search" type="search" placeholder="Search" style="width:100%"><br><br>
+  <input data-t="in-email" type="email" placeholder="Email" style="width:100%">
+</section>
+
+<section>
+  <h2>Tabs</h2>
+  <div role="tablist">
+    <span data-t="tab-general" role="tab" tabindex="0" aria-selected="true">General</span>
+    <span data-t="tab-billing" role="tab" tabindex="-1" aria-selected="false">Billing</span>
+    <span data-t="tab-team" role="tab" tabindex="-1" aria-selected="false">Team</span>
+  </div>
+</section>
+
+<section>
+  <h2>Menu</h2>
+  <button data-t="menu-file" aria-haspopup="menu" aria-expanded="false">File ▾</button>
+  <div id="menu" role="menu">
+    <span data-t="menu-new" role="menuitem" tabindex="-1">New</span>
+    <span data-t="menu-export" role="menuitem" tabindex="-1">Export…</span>
+    <span data-t="menu-quit" role="menuitem" tabindex="-1">Quit</span>
+  </div>
+</section>
+
+<section>
+  <h2>Mouse buttons</h2>
+  <div data-t="dbl-file" class="zone" role="button" tabindex="0" aria-label="Double-click to open">double-click me</div>
+  <br>
+  <div data-t="ctx-area" class="zone" role="button" tabindex="0" aria-label="Right-click for options">right-click me</div>
+</section>
+
+<section>
+  <h2>Text</h2>
+  <p data-t="tri-para" role="button" tabindex="0" aria-label="Triple-click to select">Triple-click selects this whole paragraph of text.</p>
+</section>
+
+<section>
+  <h2>Scroll</h2>
+  <div data-t="list-scroll" id="list" role="list" tabindex="0" aria-label="Long list"></div>
+</section>
+
+<section>
+  <h2>Drag</h2>
+  <div id="track"><div data-t="drag-knob" id="knob" role="slider" tabindex="0"
+       aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div></div>
+</section>
+
+<section style="grid-column: span 2">
+  <h2>Canvas — no accessibility tree, the camera has to find these</h2>
+  <canvas id="cv" width="560" height="90"></canvas>
+</section>
+
+<div id="status">waiting for the driver</div>
+
+<script>
+"use strict";
+const post = (path, body) =>
+  fetch(path, { method: "POST", headers: { "content-type": "application/json" },
+                body: JSON.stringify(body) }).catch(() => {});
+
+// Canvas items: drawn, not elements, so the tree cannot offer them.
+const cv = document.getElementById("cv");
+const ctx = cv.getContext("2d");
+const CANVAS_ITEMS = [0, 1, 2, 3, 4, 5].map(i => ({ id: `cv-${i}`, x: 10 + i * 92, y: 15, w: 76, h: 60 }));
+for (const it of CANVAS_ITEMS) {
+  ctx.fillStyle = "#2a6"; ctx.fillRect(it.x, it.y, it.w, it.h);
+  ctx.fillStyle = "#fff"; ctx.font = "bold 18px sans-serif";
+  ctx.fillText(String(Number(it.id.slice(3)) + 1), it.x + 32, it.y + 37);
+}
+
+const list = document.getElementById("list");
+for (let i = 1; i <= 60; i++) {
+  const d = document.createElement("div"); d.textContent = `Row ${i}`; list.appendChild(d);
+}
+
+// Screen position of the content's origin. Firefox has it; the fallback is
+// right only for a window at the screen's corner, which --kiosk is.
+const origin = () => [window.mozInnerScreenX ?? window.screenX, window.mozInnerScreenY ?? window.screenY];
+
+function layout() {
+  const [ox, oy] = origin();
+  const rects = {};
+  for (const el of document.querySelectorAll("[data-t]")) {
+    const r = el.getBoundingClientRect();
+    if (r.width && r.height) rects[el.dataset.t] = [ox + r.left, oy + r.top, r.width, r.height];
+  }
+  const c = cv.getBoundingClientRect();
+  for (const it of CANVAS_ITEMS) rects[it.id] = [ox + c.left + it.x, oy + c.top + it.y, it.w, it.h];
+  post("/layout", { rects, dpr: window.devicePixelRatio, w: innerWidth, h: innerHeight });
+}
+
+const idOf = e => {
+  if (e.target === cv) {
+    const c = cv.getBoundingClientRect(), x = e.clientX - c.left, y = e.clientY - c.top;
+    const hit = CANVAS_ITEMS.find(it => x >= it.x && x < it.x + it.w && y >= it.y && y < it.y + it.h);
+    return hit ? hit.id : "cv-background";
+  }
+  const el = e.target.closest?.("[data-t]");
+  return el ? el.dataset.t : (e.target.tagName || "?").toLowerCase();
+};
+const report = (e, extra = {}) => post("/event", { type: e.type, id: idOf(e), detail: e.detail, button: e.button, ...extra });
+
+for (const t of ["click", "dblclick", "contextmenu", "auxclick"])
+  document.addEventListener(t, e => {
+    if (t === "contextmenu") e.preventDefault();       // a native menu would cover the page
+    if (e.target.closest?.("a")) e.preventDefault();   // stay on this page
+    report(e);
+  }, true);
+document.addEventListener("focusin", e => report(e), true);
+document.addEventListener("change", e => report(e, { checked: e.target.checked }), true);
+
+// State the driver asserts on, after the gesture.
+document.querySelectorAll("[role=tab]").forEach(tab => tab.addEventListener("click", () => {
+  document.querySelectorAll("[role=tab]").forEach(t => t.setAttribute("aria-selected", t === tab));
+  post("/event", { type: "state", id: tab.dataset.t, selected: true });
+}));
+const menu = document.getElementById("menu"), menuBtn = document.querySelector("[data-t=menu-file]");
+menuBtn.addEventListener("click", () => {
+  const r = menuBtn.getBoundingClientRect();
+  menu.style.left = `${r.left + scrollX}px`; menu.style.top = `${r.bottom + scrollY}px`;
+  menu.classList.toggle("open");
+  menuBtn.setAttribute("aria-expanded", menu.classList.contains("open"));
+  requestAnimationFrame(layout);
+});
+menu.addEventListener("click", () => { menu.classList.remove("open"); requestAnimationFrame(layout); });
+let lastScroll = 0;
+list.addEventListener("scroll", () => {
+  if (Math.abs(list.scrollTop - lastScroll) < 20) return;
+  lastScroll = list.scrollTop;
+  post("/event", { type: "scroll", id: "list-scroll", scrollTop: list.scrollTop });
+});
+document.addEventListener("selectionchange", () => {
+  const s = String(getSelection());
+  if (s.length > 30) post("/event", { type: "selection", id: "tri-para", length: s.length });
+});
+
+// The knob follows a held button. Pointer events, not HTML5 drag and drop:
+// what is under test is that muvor holds a button while it moves.
+const knob = document.getElementById("knob"), track = document.getElementById("track");
+let dragFrom = null;
+knob.addEventListener("pointerdown", e => { dragFrom = e.clientX - knob.offsetLeft; knob.setPointerCapture(e.pointerId); });
+knob.addEventListener("pointermove", e => {
+  if (dragFrom === null) return;
+  const x = Math.max(0, Math.min(track.clientWidth - 40, e.clientX - dragFrom));
+  knob.style.left = `${x}px`;
+});
+knob.addEventListener("pointerup", () => {
+  if (dragFrom === null) return;
+  dragFrom = null;
+  post("/event", { type: "drag", id: "drag-knob", left: knob.offsetLeft });
+  layout();
+});
+
+addEventListener("resize", layout);
+addEventListener("load", () => { layout(); post("/ready", {}); });
+// The driver names the task in progress; the page shows it for whoever is watching.
+setInterval(() => fetch("/task").then(r => r.text()).then(t => {
+  document.getElementById("status").textContent = t;
+}).catch(() => {}), 300);
+</script>
+</body>
+</html>
