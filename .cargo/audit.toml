@@ -1,0 +1,12 @@
+# Advisories `cargo audit` reports that cannot reach muvor. Each needs the
+# reason it does not apply, and goes the day the reason stops being true.
+[advisories]
+ignore = [
+    # quick-xml 0.38 (DoS on hostile XML). Pulled in by atspi-common 0.14 →
+    # zbus-lockstep → zbus_xml 5, which atspi-common calls only from its own
+    # #[cfg(test)] modules: the release binary has no quick_xml symbol
+    # (`nm -C ~/.cargo/bin/muvor | grep -c quick_xml` → 0, 2026-11-30).
+    # atspi 0.30 is the newest release; drop these when it moves to zbus_xml 6.
+    "RUSTSEC-2026-0194",
+    "RUSTSEC-2026-0195",
+]
