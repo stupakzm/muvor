@@ -219,6 +219,13 @@ pub struct Params {
     /// believed to hold something. Rejects the empty intersections of a
     /// ragged last row.
     pub min_fill: f32,
+    /// Smallest side of a shape [`shapes`] offers, in pixels. Above the
+    /// height of a letter at ordinary sizes, which is what keeps text from
+    /// becoming a label per glyph.
+    pub min_shape: usize,
+    /// More shapes than this in one window is texture — a photo, a video —
+    /// and [`shapes`] offers none rather than bury the window in labels.
+    pub max_shapes: usize,
 }
 
 impl Default for Params {
@@ -230,6 +237,8 @@ impl Default for Params {
             min_gap: 12,
             min_run: 8,
             min_fill: 0.02,
+            min_shape: 16,
+            max_shapes: 40,
         }
     }
 }
@@ -248,6 +257,8 @@ impl Params {
             min_gap: (d.min_gap as f64 * k).round() as usize,
             min_run: (d.min_run as f64 * k).round() as usize,
             min_fill: d.min_fill,
+            min_shape: (d.min_shape as f64 * k).round() as usize,
+            max_shapes: d.max_shapes,
         }
     }
 }
@@ -399,9 +410,100 @@ pub fn targets_in(
     }
 }
 
+/// Discrete items in `area` found as closed outlines, one per connected run
+/// of edge pixels.
+///
+/// [`grid`] cuts a region into global row and column bands, which separates
+/// items only when they share a surface: across a busy page the bands run
+/// through unrelated content and the items merge (`tools/webtest.py`'s
+/// canvas, 2026-11-30). An outline needs no bands. What is offered:
+/// - each side at least `min_shape` and at most a third of `area` (a letter
+///   is smaller, a panel or a banner larger);
+/// - not a container: an outline holding two or more other shapes, or the
+///   centre of anything in `occupied`, is a panel;
+/// - the outermost of nested shapes: the mark on a button is the button;
+/// - nothing at all past `max_shapes`, which is texture, not controls.
+pub fn shapes(
+    luma: &[u8],
+    stride: usize,
+    area: Rect,
+    origin: (i32, i32),
+    p: Params,
+    occupied: &[Rect],
+) -> Vec<Rect> {
+    let (bw, bh) = (area.w.max(0) as usize, area.h.max(0) as usize);
+    if bw < 3 || bh < 3 {
+        return Vec::new();
+    }
+    let edge = edge_map(luma, stride, area, origin);
+
+    // Connected components, 8-connected, by an explicit stack: a recursive
+    // flood fill over a 1080p frame would overflow the thread's stack.
+    let mut seen = vec![false; bw * bh];
+    let mut found = Vec::new();
+    let mut stack = Vec::new();
+    for start in 0..bw * bh {
+        if !edge[start] || seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        stack.push(start);
+        let (mut x0, mut y0, mut x1, mut y1) = (bw, bh, 0, 0);
+        while let Some(i) = stack.pop() {
+            let (x, y) = (i % bw, i / bw);
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+            for ny in y.saturating_sub(1)..=(y + 1).min(bh - 1) {
+                for nx in x.saturating_sub(1)..=(x + 1).min(bw - 1) {
+                    let j = ny * bw + nx;
+                    if edge[j] && !seen[j] {
+                        seen[j] = true;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+        let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
+        if w >= p.min_shape && h >= p.min_shape && w <= bw / 3 && h <= bh / 3 {
+            found.push(Rect::new(
+                area.x + x0 as i32,
+                area.y + y0 as i32,
+                w as i32,
+                h as i32,
+            ));
+        }
+    }
+
+    // Whole-rectangle containment, not centre-in: a mark centred on its
+    // button has the button's centre inside it too.
+    let holds = |outer: Rect, inner: &Rect| {
+        *inner != outer
+            && inner.x >= outer.x
+            && inner.y >= outer.y
+            && inner.x + inner.w <= outer.x + outer.w
+            && inner.y + inner.h <= outer.y + outer.h
+    };
+    let kept: Vec<Rect> = found
+        .iter()
+        .copied()
+        .filter(|&r| {
+            found.iter().filter(|o| holds(r, o)).count() < 2
+                && !occupied.iter().any(|o| contains(r, o.centre()))
+        })
+        .collect();
+    let outer: Vec<Rect> = kept
+        .iter()
+        .copied()
+        .filter(|&r| !kept.iter().any(|&o| holds(o, &r)))
+        .collect();
+    if outer.len() > p.max_shapes {
+        return Vec::new();
+    }
+    outer
+}
+
 /// What the camera offers in a whole window, given what is already explained.
 ///
-/// [`grid`] over all of `area`, keeping only the items whose centre nothing
+/// [`shapes`] and [`grid`] over all of `area`, keeping only the items whose centre nothing
 /// in `occupied` (tree targets, windows on top) already covers. Scanning
 /// only [`opaque_block`] missed any item beside a tree target: the largest
 /// free rectangle stops at that target's edge, and the item with it
@@ -419,8 +521,24 @@ pub fn targets_in_window(
     origin: (i32, i32),
     p: Params,
 ) -> Option<(Vec<Rect>, Found)> {
-    let mut items = grid(luma, stride, area, origin, p);
-    items.retain(|r| !occupied.iter().any(|o| contains(*o, r.centre())));
+    let fresh = |r: &Rect| !occupied.iter().any(|o| contains(*o, r.centre()));
+    // Outlines first: each is one thing. A grid cell is kept only where no
+    // outline already explains it, because grid's cells on a busy page can
+    // span several items.
+    let mut items: Vec<Rect> = shapes(luma, stride, area, origin, p, occupied)
+        .into_iter()
+        .filter(fresh)
+        .collect();
+    let from_grid: Vec<Rect> = grid(luma, stride, area, origin, p)
+        .into_iter()
+        .filter(|g| {
+            fresh(g)
+                && !items
+                    .iter()
+                    .any(|s| contains(*s, g.centre()) || contains(*g, s.centre()))
+        })
+        .collect();
+    items.extend(from_grid);
     match items.len() {
         0 => opaque_block(area, occupied).map(|b| targets_in(luma, stride, b, origin, p)),
         1 => Some((items, Found::Single)),
@@ -623,6 +741,133 @@ mod tests {
         let (got, found) = targets_in(&flat, w, block, (0, 0), Params::default());
         assert_eq!(found, Found::Single);
         assert_eq!(got.len(), 1);
+    }
+
+    /// Paint filled rectangles (x, y, w, h) of `v` on a `w`x`h` field of 0.
+    fn paint(w: usize, h: usize, rects: &[(usize, usize, usize, usize, u8)]) -> Vec<u8> {
+        let mut buf = vec![0u8; w * h];
+        for &(x, y, rw, rh, v) in rects {
+            for row in y..y + rh {
+                buf[row * w + x..row * w + x + rw].fill(v);
+            }
+        }
+        buf
+    }
+
+    /// `cv-3`'s shape: a row of drawn buttons with a line of text above
+    /// them in the same columns. Each button is its own closed outline; the
+    /// letters are below `min_shape`. (Whether grid alone fails on the real
+    /// page is `tools/webtest.py cv-3`'s to show — on this synthetic one it
+    /// does not.)
+    #[test]
+    fn shapes_find_each_drawn_button_and_skip_the_text() {
+        let (w, h) = (600usize, 300usize);
+        // A line of text above, across the same columns: its letters leave
+        // no gap in the column profile wide enough to split a band.
+        let mut rects: Vec<_> = (0..58).map(|i| (40 + i * 9, 40, 6, 10, 255)).collect();
+        for i in 0..4 {
+            rects.push((60 + i * 120, 150, 70, 50, 255));
+        }
+        let buf = paint(w, h, &rects);
+        let area = Rect::new(0, 0, w as i32, h as i32);
+        let p = Params::default();
+        let got = shapes(&buf, w, area, (0, 0), p, &[]);
+        assert_eq!(got.len(), 4, "{got:?}");
+        for i in 0..4 {
+            let c = (60 + i * 120 + 35, 175);
+            assert!(
+                got.iter().any(|r| contains(*r, c)),
+                "button {i} missed: {got:?}"
+            );
+        }
+        let (all, _) = targets_in_window(&buf, w, area, &[], (0, 0), p).expect("items");
+        for i in 0..4 {
+            let c = (60 + i * 120 + 35, 175);
+            assert!(
+                all.iter().any(|r| contains(*r, c)),
+                "window scan missed {i}: {all:?}"
+            );
+        }
+    }
+
+    /// Text is letters, and a letter is smaller than `min_shape`: a page of
+    /// prose must not become a page of labels.
+    #[test]
+    fn shapes_ignore_text_sized_marks() {
+        let (w, h) = (400usize, 200usize);
+        let mut glyphs = Vec::new();
+        for line in 0..8 {
+            for ch in 0..40 {
+                glyphs.push((10 + ch * 9, 10 + line * 22, 6, 10, 255));
+            }
+        }
+        let buf = paint(w, h, &glyphs);
+        let got = shapes(
+            &buf,
+            w,
+            Rect::new(0, 0, w as i32, h as i32),
+            (0, 0),
+            Params::default(),
+            &[],
+        );
+        assert!(got.is_empty(), "{got:?}");
+    }
+
+    /// An outline around other things is a panel, not a target: a section
+    /// border round two buttons, or round anything the tree already offers.
+    /// What sits inside a target (the digit on a button) is the target.
+    #[test]
+    fn shapes_drop_containers_and_keep_the_outer_of_nested() {
+        let (w, h) = (900usize, 600usize);
+        let buf = paint(
+            w,
+            h,
+            &[
+                (20, 20, 260, 160, 120), // panel ...
+                (40, 60, 80, 60, 255),   // ... around two buttons
+                (160, 60, 80, 60, 255),
+                (340, 40, 120, 90, 255),   // a button ...
+                (370, 60, 50, 40, 0),      // ... with a large mark inside
+                (300, 220, 200, 150, 120), // a panel round a tree target
+            ],
+        );
+        let tree = [Rect::new(360, 270, 60, 40)];
+        let got = shapes(
+            &buf,
+            w,
+            Rect::new(0, 0, w as i32, h as i32),
+            (0, 0),
+            Params::default(),
+            &tree,
+        );
+        let centres: Vec<_> = got.iter().map(|r| r.centre()).collect();
+        assert_eq!(got.len(), 3, "{centres:?}");
+        for c in [(80, 90), (200, 90), (400, 85)] {
+            assert!(got.iter().any(|r| contains(*r, c)), "missed {c:?}: {got:?}");
+        }
+    }
+
+    /// A photo or a video is all edges. Past `max_shapes` it is texture, and
+    /// labelling it would bury the window.
+    #[test]
+    fn shapes_give_up_on_texture() {
+        let (w, h) = (800usize, 400usize);
+        let mut dots = Vec::new();
+        for y in 0..9 {
+            for x in 0..18 {
+                dots.push((10 + x * 43, 10 + y * 43, 25, 25, 255));
+            }
+        }
+        let buf = paint(w, h, &dots);
+        let got = shapes(
+            &buf,
+            w,
+            Rect::new(0, 0, w as i32, h as i32),
+            (0, 0),
+            Params::default(),
+            &[],
+        );
+        assert!(got.is_empty(), "{} shapes", got.len());
     }
 
     /// The canvas case from `tools/webtest.py` (`cv-3`, 2026-11-30): a tree

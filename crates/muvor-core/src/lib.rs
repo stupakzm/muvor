@@ -16,7 +16,7 @@ pub mod place;
 
 pub use detect::{
     Claim as CvClaim, Fingerprint, Found, MAX_DRIFT, MIN_IOU, Params, Rect, Verdict as CvVerdict,
-    grid, opaque_block, revalidate, targets_in, targets_in_window,
+    grid, opaque_block, revalidate, shapes, targets_in, targets_in_window,
 };
 pub use free::{Dir, Free};
 pub use label::{Alphabet, Labels, Point, Progress, Typing};
