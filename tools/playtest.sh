@@ -19,6 +19,9 @@
 #   bash tools/playtest.sh roll-hold     rollover, held past HOLD_MS
 #   bash tools/playtest.sh roll-tap      rollover, released as a tap
 #   bash tools/playtest.sh keys TOKENS   anything else (see playtest.py)
+#   bash tools/playtest.sh check         up, every scenario above with its
+#                                        expectation ASSERTED, down; exit 1
+#                                        on any miss. No human, no host seat
 #   bash tools/playtest.sh down          stop everything
 #
 # THE FOUR PARTS
@@ -241,6 +244,41 @@ tap|hold|race|free|repeat|roll-hold|roll-tap|keys)
     timeout 40 "${CMD[@]}" 2>&1 | tail -20
     echo "--- driver ---";      cat /tmp/playtest-drv.log
     echo "--- uictl saw ---";   cat "$RT/uictl.log"
+    ;;
+
+check)
+    # Every scenario prints what happened and leaves the reading to a human,
+    # who has to remember what each one should print. This is that memory,
+    # written down: the expectation each scenario's comment states, asserted.
+    trap 'bash "$0" down >/dev/null 2>&1' EXIT
+    bash "$0" up >/dev/null 2>&1 || { echo "playtest: up failed"; exit 1; }
+    fail=0
+    run() {  # run SCENARIO, then each remaining arg is an ERE the output must match
+        local s="$1" out; shift
+        out="$(bash "$0" "$s" 2>&1)"; LAST="$out"
+        for want in "$@"; do
+            if ! grep -qE -- "$want" <<<"$out"; then
+                echo "FAIL  $s: no line matching /$want/"; fail=1
+                printf '%s\n' "$out" | sed -n '1,/--- driver ---/p' | sed 's/^/      /'
+                return
+            fi
+        done
+        echo "ok    $s"
+    }
+    one_click='^BATCH count=3 \[MOVE_ABS[^]]*BUTTON\([0-9]+,down\) BUTTON\([0-9]+,up\)\]'
+    run tap       "^injected .*BATCH move\+press\+release" "$one_click"
+    run roll-tap  "^injected .*BATCH move\+press\+release" "$one_click"
+    run hold      "^movement mode" " [1-9][0-9]* move\(s\), 0 click\(s\)"
+    run roll-hold "^movement mode" " [1-9][0-9]* move\(s\), 0 click\(s\)"
+    run race      " [1-9][0-9]* move\(s\), 1 click\(s\)" "$one_click"
+    run free      "^left free mode .* after [1-9][0-9]* moves"
+    run repeat    " 1 click\(s\)"
+    # §12.16's other half, on repeat's output: a held `d` is one double
+    # click, so exactly two BATCHes. More means autorepeat is being read as
+    # presses again.
+    n="$(grep -c '^BATCH' <<<"$LAST")"
+    [ "$n" = 2 ] && echo "ok    repeat: 2 BATCHes" || { echo "FAIL  repeat: $n BATCHes, not 2"; fail=1; }
+    exit $fail
     ;;
 
 *) usage ;;

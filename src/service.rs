@@ -44,7 +44,7 @@ pub fn serve() -> Fallible {
         std::fs::remove_file(&path)?;
     }
 
-    let listener = UnixListener::bind(&path)?;
+    let listener = bind_private(&path)?;
     println!("muvor daemon listening on {}", path.display());
 
     // §4.7a layer 0, and it comes before the session on purpose: with the
@@ -101,6 +101,18 @@ pub fn serve() -> Fallible {
 /// the rest of the session while every check read healthy (2026-09-25,
 /// ERRORS.md). The session never had this bug because it retries per
 /// request; this thread has no request to retry on, so it retries on a clock.
+/// Bind the daemon's socket so only its owner can connect.
+///
+/// Anything that connects can make muvor click (§4.5), so the socket is the
+/// trust boundary. Under `$XDG_RUNTIME_DIR` the directory is 0700 and the
+/// umask does not matter; `ipc::socket_path` falls back to `/tmp`, where a
+/// umask-default socket would hand every local user the pointer.
+fn bind_private(path: &std::path::Path) -> std::io::Result<UnixListener> {
+    let listener = UnixListener::bind(path)?;
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    Ok(listener)
+}
+
 fn spawn_hotkey_listener() {
     std::thread::spawn(|| loop {
         let shell = connect_until_reachable();
@@ -514,5 +526,19 @@ mod tests {
             Response::Pong { .. } => {}
             other => panic!("expected Pong, got {other:?}"),
         }
+    }
+
+    /// The socket makes muvor click, so it must not be connectable by other
+    /// users even where its directory is shared (`/tmp`, the fallback).
+    #[test]
+    fn the_socket_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("muvor-sock-mode-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("muvor.sock");
+        let _listener = bind_private(&path).expect("bind");
+        let mode = std::fs::metadata(&path).expect("stat").permissions().mode() & 0o777;
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+        assert_eq!(mode, 0o600, "socket mode {mode:o}");
     }
 }
