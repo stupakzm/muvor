@@ -423,8 +423,14 @@ impl Motion {
                 self.dragging = true;
                 vec![Cmd::Press(Button::Left)]
             }
-            Key::DoubleClick => vec![Cmd::Click { button: Button::Left, times: 2 }],
-            Key::TripleClick => vec![Cmd::Click { button: Button::Left, times: 3 }],
+            Key::DoubleClick => vec![Cmd::Click {
+                button: Button::Left,
+                times: 2,
+            }],
+            Key::TripleClick => vec![Cmd::Click {
+                button: Button::Left,
+                times: 3,
+            }],
             Key::Wheel => {
                 // Nothing happens on the press, and that is the whole
                 // design: what `a` meant is decided by its *release*. A
@@ -435,7 +441,10 @@ impl Motion {
                 self.since_notch = 0;
                 Vec::new()
             }
-            Key::RightClick => vec![Cmd::Click { button: Button::Right, times: 1 }],
+            Key::RightClick => vec![Cmd::Click {
+                button: Button::Right,
+                times: 1,
+            }],
             Key::Leave => self.leave(),
         }
     }
@@ -463,7 +472,10 @@ impl Motion {
                     // tab or a paste.
                     return Vec::new();
                 }
-                vec![Cmd::Click { button: Button::Middle, times: 1 }]
+                vec![Cmd::Click {
+                    button: Button::Middle,
+                    times: 1,
+                }]
             }
             Key::LeftButton => {
                 if !self.dragging {
@@ -529,7 +541,11 @@ impl Motion {
             return Vec::new();
         }
         #[allow(clippy::cast_possible_truncation)]
-        let mut step = if self.fast { self.ramp.round() as i32 } else { self.params.slow_step };
+        let mut step = if self.fast {
+            self.ramp.round() as i32
+        } else {
+            self.params.slow_step
+        };
         if vx != 0 && vy != 0 {
             // A diagonal at full step on both axes would be √2 times faster
             // than a straight line, which reads as the pointer speeding up
@@ -538,7 +554,10 @@ impl Motion {
             let scaled = ((step as f32) * FRAC_1_SQRT_2).round() as i32;
             step = scaled.max(1);
         }
-        let next = clamp(self.bounds, (self.pos.0 + vx * step, self.pos.1 + vy * step));
+        let next = clamp(
+            self.bounds,
+            (self.pos.0 + vx * step, self.pos.1 + vy * step),
+        );
         if next == self.pos {
             return Vec::new();
         }
@@ -732,7 +751,10 @@ mod tests {
     fn a_tap_moves_exactly_the_slow_step() {
         let step = Params::default().slow_step;
         let mut m = at(500, 500);
-        assert_eq!(down(&mut m, Key::Move(Dir::Right)), vec![Cmd::MoveTo(500 + step, 500)]);
+        assert_eq!(
+            down(&mut m, Key::Move(Dir::Right)),
+            vec![Cmd::MoveTo(500 + step, 500)]
+        );
         assert_eq!(m.pos(), (500 + step, 500));
     }
 
@@ -781,11 +803,20 @@ mod tests {
         }
         #[allow(clippy::cast_possible_truncation)]
         let base = Params::default().fast_base.round() as i32;
-        assert_eq!(steps[0], base, "the first fast tick is the base step, not the cap");
-        assert!(steps.windows(2).take(30).all(|w| w[1] >= w[0]), "must grow: {steps:?}");
+        assert_eq!(
+            steps[0], base,
+            "the first fast tick is the base step, not the cap"
+        );
+        assert!(
+            steps.windows(2).take(30).all(|w| w[1] >= w[0]),
+            "must grow: {steps:?}"
+        );
         #[allow(clippy::cast_possible_truncation)]
         let cap = Params::default().fast_cap as i32;
-        assert!(steps.iter().all(|&s| s <= cap), "nothing may exceed the cap: {steps:?}");
+        assert!(
+            steps.iter().all(|&s| s <= cap),
+            "nothing may exceed the cap: {steps:?}"
+        );
         assert_eq!(*steps.last().unwrap(), cap, "and it must actually reach it");
     }
 
@@ -802,7 +833,10 @@ mod tests {
             ticks += 1;
         }
         let secs = ticks as f64 * Params::default().tick.as_secs_f64();
-        assert!((1.0..=2.2).contains(&secs), "expected ~1.6 s, took {secs:.2} s");
+        assert!(
+            (1.0..=2.2).contains(&secs),
+            "expected ~1.6 s, took {secs:.2} s"
+        );
     }
 
     #[test]
@@ -816,11 +850,19 @@ mod tests {
         up(&mut m, Key::Fast);
         let before = m.pos().0;
         tick(&mut m);
-        assert_eq!(m.pos().0 - before, Params::default().slow_step, "slow again, immediately");
+        assert_eq!(
+            m.pos().0 - before,
+            Params::default().slow_step,
+            "slow again, immediately"
+        );
         down(&mut m, Key::Fast);
         let before = m.pos().0;
         tick(&mut m);
-        assert_eq!(m.pos().0 - before, base_step(), "and fast starts over from the base");
+        assert_eq!(
+            m.pos().0 - before,
+            base_step(),
+            "and fast starts over from the base"
+        );
     }
 
     #[test]
@@ -856,10 +898,18 @@ mod tests {
         down(&mut m, Key::Move(Dir::Down));
         let before = m.pos();
         let cmds = tick(&mut m);
-        assert_eq!(cmds.len(), 1, "one MOVE_ABS however many keys are held: {cmds:?}");
+        assert_eq!(
+            cmds.len(),
+            1,
+            "one MOVE_ABS however many keys are held: {cmds:?}"
+        );
         let (dx, dy) = (m.pos().0 - before.0, m.pos().1 - before.1);
         let slow = Params::default().slow_step;
-        assert_eq!((dx, dy), (slow.max(1), slow.max(1)), "the floor is one pixel, on both axes");
+        assert_eq!(
+            (dx, dy),
+            (slow.max(1), slow.max(1)),
+            "the floor is one pixel, on both axes"
+        );
 
         // Fast, where there are pixels to scale: the diagonal step must be
         // smaller than the straight-line one, or adding a key speeds the
@@ -917,9 +967,27 @@ mod tests {
     #[test]
     fn a_repeated_press_is_not_a_second_press() {
         for (key, first) in [
-            (Key::DoubleClick, Cmd::Click { button: Button::Left, times: 2 }),
-            (Key::TripleClick, Cmd::Click { button: Button::Left, times: 3 }),
-            (Key::RightClick, Cmd::Click { button: Button::Right, times: 1 }),
+            (
+                Key::DoubleClick,
+                Cmd::Click {
+                    button: Button::Left,
+                    times: 2,
+                },
+            ),
+            (
+                Key::TripleClick,
+                Cmd::Click {
+                    button: Button::Left,
+                    times: 3,
+                },
+            ),
+            (
+                Key::RightClick,
+                Cmd::Click {
+                    button: Button::Right,
+                    times: 1,
+                },
+            ),
         ] {
             let mut m = at(500, 500);
             assert_eq!(m.event(Ev::Down(key)), vec![first], "{key:?} on the press");
@@ -932,7 +1000,11 @@ mod tests {
             }
             // And the key still works once it has genuinely been let go of.
             m.event(Ev::Up(key));
-            assert_eq!(m.event(Ev::Down(key)), vec![first], "{key:?} after a release");
+            assert_eq!(
+                m.event(Ev::Down(key)),
+                vec![first],
+                "{key:?} after a release"
+            );
         }
     }
 
@@ -967,9 +1039,15 @@ mod tests {
     #[test]
     fn f_is_the_button_so_a_tap_is_a_click() {
         let mut m = at(500, 500);
-        assert_eq!(down(&mut m, Key::LeftButton), vec![Cmd::Press(Button::Left)]);
+        assert_eq!(
+            down(&mut m, Key::LeftButton),
+            vec![Cmd::Press(Button::Left)]
+        );
         assert!(m.dragging());
-        assert_eq!(up(&mut m, Key::LeftButton), vec![Cmd::Release(Button::Left)]);
+        assert_eq!(
+            up(&mut m, Key::LeftButton),
+            vec![Cmd::Release(Button::Left)]
+        );
         assert!(!m.dragging());
     }
 
@@ -982,11 +1060,20 @@ mod tests {
         down(&mut m, Key::Move(Dir::Right));
         let mut moves = 0;
         for _ in 0..10 {
-            moves += tick(&mut m).iter().filter(|c| matches!(c, Cmd::MoveTo(..))).count();
+            moves += tick(&mut m)
+                .iter()
+                .filter(|c| matches!(c, Cmd::MoveTo(..)))
+                .count();
         }
-        assert_eq!(moves, 10, "every tick of a drag is a position the app can see");
+        assert_eq!(
+            moves, 10,
+            "every tick of a drag is a position the app can see"
+        );
         assert!(m.dragging(), "and the button was down for all of them");
-        assert_eq!(up(&mut m, Key::LeftButton), vec![Cmd::Release(Button::Left)]);
+        assert_eq!(
+            up(&mut m, Key::LeftButton),
+            vec![Cmd::Release(Button::Left)]
+        );
     }
 
     #[test]
@@ -1004,9 +1091,27 @@ mod tests {
     #[test]
     fn the_click_keys_send_the_button_and_the_count() {
         for (key, want) in [
-            (Key::DoubleClick, Cmd::Click { button: Button::Left, times: 2 }),
-            (Key::TripleClick, Cmd::Click { button: Button::Left, times: 3 }),
-            (Key::RightClick, Cmd::Click { button: Button::Right, times: 1 }),
+            (
+                Key::DoubleClick,
+                Cmd::Click {
+                    button: Button::Left,
+                    times: 2,
+                },
+            ),
+            (
+                Key::TripleClick,
+                Cmd::Click {
+                    button: Button::Left,
+                    times: 3,
+                },
+            ),
+            (
+                Key::RightClick,
+                Cmd::Click {
+                    button: Button::Right,
+                    times: 1,
+                },
+            ),
         ] {
             let mut m = at(500, 500);
             assert_eq!(down(&mut m, key), vec![want], "{key:?}");
@@ -1020,7 +1125,13 @@ mod tests {
         let mut m = at(500, 500);
         assert_eq!(down(&mut m, Key::Wheel), vec![]);
         assert!(m.scrolling());
-        assert_eq!(up(&mut m, Key::Wheel), vec![Cmd::Click { button: Button::Middle, times: 1 }]);
+        assert_eq!(
+            up(&mut m, Key::Wheel),
+            vec![Cmd::Click {
+                button: Button::Middle,
+                times: 1
+            }]
+        );
         assert!(!m.scrolling());
     }
 
@@ -1047,7 +1158,11 @@ mod tests {
         down(&mut m, Key::Wheel);
         down(&mut m, Key::Move(Dir::Down));
         up(&mut m, Key::Move(Dir::Down));
-        assert_eq!(up(&mut m, Key::Wheel), vec![], "it was turned, so it is not a click");
+        assert_eq!(
+            up(&mut m, Key::Wheel),
+            vec![],
+            "it was turned, so it is not a click"
+        );
     }
 
     #[test]
@@ -1066,7 +1181,10 @@ mod tests {
         // movement tick runs at. Checked here so the two numbers cannot
         // drift apart the next time the tick changes.
         let per_sec = 1.0 / (p.tick.as_secs_f64() * f64::from(p.scroll_slow_ticks));
-        assert!((per_sec - 7.5).abs() < 0.3, "slow scroll is {per_sec:.2} notches/s");
+        assert!(
+            (per_sec - 7.5).abs() < 0.3,
+            "slow scroll is {per_sec:.2} notches/s"
+        );
         assert_eq!(m.pos(), (500, 500));
     }
 
@@ -1083,8 +1201,14 @@ mod tests {
         }
         assert_eq!(notches, 20, "expected the fast scroll rate");
         let per_sec = 1.0 / (p.tick.as_secs_f64() * f64::from(p.scroll_fast_ticks));
-        assert!((per_sec - 30.0).abs() < 1.0, "fast scroll is {per_sec:.2} notches/s");
-        assert!(p.scroll_fast_ticks < p.scroll_slow_ticks, "and it must be the faster one");
+        assert!(
+            (per_sec - 30.0).abs() < 1.0,
+            "fast scroll is {per_sec:.2} notches/s"
+        );
+        assert!(
+            p.scroll_fast_ticks < p.scroll_slow_ticks,
+            "and it must be the faster one"
+        );
     }
 
     #[test]
@@ -1098,7 +1222,10 @@ mod tests {
         // `l` is still held, and now it moves again.
         let before = m.pos().0;
         tick(&mut m);
-        assert!(m.pos().0 > before, "the direction key goes back to moving the pointer");
+        assert!(
+            m.pos().0 > before,
+            "the direction key goes back to moving the pointer"
+        );
     }
 
     #[test]
@@ -1111,7 +1238,11 @@ mod tests {
         for _ in 0..8 {
             tick(&mut m);
         }
-        assert_eq!(m.pos(), stopped_at, "the pointer stays where the wheel took over");
+        assert_eq!(
+            m.pos(),
+            stopped_at,
+            "the pointer stays where the wheel took over"
+        );
     }
 
     #[test]
@@ -1146,7 +1277,10 @@ mod tests {
         // §12.9. A stuck left button is invisible and it is dragging files.
         let mut m = at(500, 500);
         down(&mut m, Key::LeftButton);
-        assert_eq!(down(&mut m, Key::Leave), vec![Cmd::Release(Button::Left), Cmd::Leave]);
+        assert_eq!(
+            down(&mut m, Key::Leave),
+            vec![Cmd::Release(Button::Left), Cmd::Leave]
+        );
         assert!(m.finished());
         assert!(!m.dragging());
     }
@@ -1184,8 +1318,14 @@ mod tests {
         // finger must — starts a new drag rather than sending a release
         // nothing pressed.
         up(&mut m, Key::LeftButton);
-        assert_eq!(down(&mut m, Key::LeftButton), vec![Cmd::Press(Button::Left)]);
-        assert_eq!(up(&mut m, Key::LeftButton), vec![Cmd::Release(Button::Left)]);
+        assert_eq!(
+            down(&mut m, Key::LeftButton),
+            vec![Cmd::Press(Button::Left)]
+        );
+        assert_eq!(
+            up(&mut m, Key::LeftButton),
+            vec![Cmd::Release(Button::Left)]
+        );
     }
 
     // ---- §12.16: a release that never arrived --------------------------
@@ -1202,29 +1342,45 @@ mod tests {
         let mut m = at(500, 500);
         assert_eq!(
             down(&mut m, Key::DoubleClick),
-            vec![Cmd::Click { button: Button::Left, times: 2 }]
+            vec![Cmd::Click {
+                button: Button::Left,
+                times: 2
+            }]
         );
         // No release: it was delivered to the application while muvor's own
         // click had the keyboard. The old rule made `d` dead for the rest of
         // the mode.
-        assert_eq!(m.event(Ev::Down(Key::DoubleClick)), vec![], "the latch is still the default");
+        assert_eq!(
+            m.event(Ev::Down(Key::DoubleClick)),
+            vec![],
+            "the latch is still the default"
+        );
         assert_eq!(
             m.repress(Key::DoubleClick),
-            vec![Cmd::Click { button: Button::Left, times: 2 }],
+            vec![Cmd::Click {
+                button: Button::Left,
+                times: 2
+            }],
             "the repair is the click the user asked for"
         );
         // And the machine is back in step: one release now, not two.
         assert_eq!(up(&mut m, Key::DoubleClick), vec![]);
         assert_eq!(
             down(&mut m, Key::DoubleClick),
-            vec![Cmd::Click { button: Button::Left, times: 2 }]
+            vec![Cmd::Click {
+                button: Button::Left,
+                times: 2
+            }]
         );
     }
 
     #[test]
     fn repairing_f_lets_go_of_the_button_before_pressing_it_again() {
         let mut m = at(500, 500);
-        assert_eq!(down(&mut m, Key::LeftButton), vec![Cmd::Press(Button::Left)]);
+        assert_eq!(
+            down(&mut m, Key::LeftButton),
+            vec![Cmd::Press(Button::Left)]
+        );
         assert!(m.dragging());
         // **Release first, unconditionally.** uictl keeps held buttons per
         // connection and the daemon keeps one connection for its life
@@ -1235,7 +1391,10 @@ mod tests {
             vec![Cmd::Release(Button::Left), Cmd::Press(Button::Left)]
         );
         assert!(m.dragging(), "and the new drag is a drag");
-        assert_eq!(up(&mut m, Key::LeftButton), vec![Cmd::Release(Button::Left)]);
+        assert_eq!(
+            up(&mut m, Key::LeftButton),
+            vec![Cmd::Release(Button::Left)]
+        );
     }
 
     /// The watchdog's repair goes through `lost`, and `lost` owes `a` the
@@ -1245,7 +1404,11 @@ mod tests {
     fn a_lost_wheel_key_does_not_middle_click_on_the_way_out() {
         let mut m = at(500, 500);
         down(&mut m, Key::Wheel);
-        assert_eq!(m.lost(Key::Wheel), vec![], "not a click: muvor lost it, the user did not");
+        assert_eq!(
+            m.lost(Key::Wheel),
+            vec![],
+            "not a click: muvor lost it, the user did not"
+        );
         assert!(!m.scrolling(), "and the wheel is no longer held");
         // The pointer keys go straight back to moving the pointer.
         let before = m.pos();
@@ -1260,7 +1423,10 @@ mod tests {
         assert!(m.dragging());
         assert_eq!(m.lost(Key::LeftButton), vec![Cmd::Release(Button::Left)]);
         assert!(!m.dragging());
-        assert!(!m.is_down(Key::LeftButton), "and the machine stops believing it is held");
+        assert!(
+            !m.is_down(Key::LeftButton),
+            "and the machine stops believing it is held"
+        );
     }
 
     #[test]
@@ -1268,7 +1434,10 @@ mod tests {
         let mut m = at(500, 500);
         assert_eq!(m.lost(Key::LeftButton), vec![]);
         assert_eq!(m.lost(Key::Wheel), vec![]);
-        assert!(!m.scrolling(), "and it did not switch the wheel on to switch it off");
+        assert!(
+            !m.scrolling(),
+            "and it did not switch the wheel on to switch it off"
+        );
     }
 
     #[test]
@@ -1284,7 +1453,10 @@ mod tests {
         // A deliberate release still clicks, because that one was witnessed.
         assert_eq!(
             up(&mut m, Key::Wheel),
-            vec![Cmd::Click { button: Button::Middle, times: 1 }]
+            vec![Cmd::Click {
+                button: Button::Middle,
+                times: 1
+            }]
         );
     }
 
@@ -1292,9 +1464,18 @@ mod tests {
     fn a_repaired_direction_is_one_step_and_not_a_second_one() {
         let mut m = at(500, 500);
         let step = Params::default().slow_step;
-        assert_eq!(down(&mut m, Key::Move(Dir::Right)), vec![Cmd::MoveTo(500 + step, 500)]);
-        assert_eq!(m.repress(Key::Move(Dir::Right)), vec![Cmd::MoveTo(500 + 2 * step, 500)]);
-        assert!(m.wants_tick().is_some(), "and it is still held, so it still sweeps");
+        assert_eq!(
+            down(&mut m, Key::Move(Dir::Right)),
+            vec![Cmd::MoveTo(500 + step, 500)]
+        );
+        assert_eq!(
+            m.repress(Key::Move(Dir::Right)),
+            vec![Cmd::MoveTo(500 + 2 * step, 500)]
+        );
+        assert!(
+            m.wants_tick().is_some(),
+            "and it is still held, so it still sweeps"
+        );
         up(&mut m, Key::Move(Dir::Right));
         assert!(m.wants_tick().is_none());
     }
@@ -1304,7 +1485,10 @@ mod tests {
         let mut m = at(500, 500);
         assert_eq!(
             m.repress(Key::RightClick),
-            vec![Cmd::Click { button: Button::Right, times: 1 }]
+            vec![Cmd::Click {
+                button: Button::Right,
+                times: 1
+            }]
         );
     }
 
@@ -1321,7 +1505,10 @@ mod tests {
         let mut m = at(500, 500);
         assert!(!m.is_down(Key::Fast));
         down(&mut m, Key::Fast);
-        assert!(m.is_down(Key::Fast), "the driver's only way to spot a lost release");
+        assert!(
+            m.is_down(Key::Fast),
+            "the driver's only way to spot a lost release"
+        );
         up(&mut m, Key::Fast);
         assert!(!m.is_down(Key::Fast));
     }
@@ -1331,7 +1518,11 @@ mod tests {
         let mut m = at(500, 500);
         down(&mut m, Key::LeftButton);
         m.release_drag();
-        assert_eq!(up(&mut m, Key::LeftButton), vec![], "the button is already up");
+        assert_eq!(
+            up(&mut m, Key::LeftButton),
+            vec![],
+            "the button is already up"
+        );
     }
 
     #[test]
@@ -1347,7 +1538,11 @@ mod tests {
         assert_eq!(down(&mut m, Key::Move(Dir::Right)), vec![]);
         assert_eq!(down(&mut m, Key::LeftButton), vec![]);
         assert_eq!(tick(&mut m), vec![]);
-        assert_eq!(m.leave(), vec![], "and leaving twice does not release twice");
+        assert_eq!(
+            m.leave(),
+            vec![],
+            "and leaving twice does not release twice"
+        );
         assert_eq!(m.pos(), (500, 500));
     }
 
@@ -1356,15 +1551,26 @@ mod tests {
         // Under a modal grab a held key repeats, so the same Down arrives
         // again. It must not re-press the button or reset the ramp.
         let mut m = at(500, 500);
-        assert_eq!(down(&mut m, Key::LeftButton), vec![Cmd::Press(Button::Left)]);
-        assert_eq!(down(&mut m, Key::LeftButton), vec![], "still one button, still down");
+        assert_eq!(
+            down(&mut m, Key::LeftButton),
+            vec![Cmd::Press(Button::Left)]
+        );
+        assert_eq!(
+            down(&mut m, Key::LeftButton),
+            vec![],
+            "still one button, still down"
+        );
         down(&mut m, Key::Fast);
         down(&mut m, Key::Move(Dir::Right));
         for _ in 0..10 {
             tick(&mut m);
         }
         let before = m.pos().0;
-        assert_eq!(down(&mut m, Key::Move(Dir::Right)), vec![], "a repeat is not a new press");
+        assert_eq!(
+            down(&mut m, Key::Move(Dir::Right)),
+            vec![],
+            "a repeat is not a new press"
+        );
         assert_eq!(m.pos().0, before, "and it does not move on its own");
     }
 
@@ -1404,7 +1610,11 @@ mod tests {
         let mut m = at(1919, 500);
         down(&mut m, Key::Move(Dir::Right));
         for _ in 0..30 {
-            assert_eq!(tick(&mut m), vec![], "an unchanged position is not worth a request");
+            assert_eq!(
+                tick(&mut m),
+                vec![],
+                "an unchanged position is not worth a request"
+            );
         }
     }
 

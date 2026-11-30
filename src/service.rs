@@ -39,7 +39,9 @@ pub fn serve() -> Fallible {
     // nothing does, the file is litter.
     if path.exists() {
         if ping().is_some() {
-            return Err(format!("a muvor daemon is already listening on {}", path.display()).into());
+            return Err(
+                format!("a muvor daemon is already listening on {}", path.display()).into(),
+            );
         }
         std::fs::remove_file(&path)?;
     }
@@ -114,12 +116,14 @@ fn bind_private(path: &std::path::Path) -> std::io::Result<UnixListener> {
 }
 
 fn spawn_hotkey_listener() {
-    std::thread::spawn(|| loop {
-        let shell = connect_until_reachable();
-        listen_for_hotkeys(&shell);
-        // The connection died under us. Reconnect rather than stop: a dead
-        // listener is invisible from outside, which is how this was found.
-        std::thread::sleep(std::time::Duration::from_secs(1));
+    std::thread::spawn(|| {
+        loop {
+            let shell = connect_until_reachable();
+            listen_for_hotkeys(&shell);
+            // The connection died under us. Reconnect rather than stop: a dead
+            // listener is invisible from outside, which is how this was found.
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
     });
 }
 
@@ -187,7 +191,6 @@ fn serve_on(
     listener: UnixListener,
     announce: Option<std::sync::Arc<crate::announce::Announce>>,
 ) -> Fallible {
-
     // **Opened now, not on the first request** — and that ordering is the
     // whole of M5s-c, not a preference.
     //
@@ -302,7 +305,9 @@ fn handle(stream: UnixStream, session: &mut Option<crate::Session>) -> Result<()
     // (checked directly — set on a clone, read back on the original, and
     // the reverse — before trusting it here). Set on `reader` because that
     // is the handle doing the read.
-    reader.set_read_timeout(Some(REQUEST_TIMEOUT)).map_err(ipc::Error::Io)?;
+    reader
+        .set_read_timeout(Some(REQUEST_TIMEOUT))
+        .map_err(ipc::Error::Io)?;
     let request = match ipc::read_request(&mut reader) {
         Ok(r) => r,
         // Connected and said nothing: that is `is_running`'s probe.
@@ -318,7 +323,12 @@ fn handle(stream: UnixStream, session: &mut Option<crate::Session>) -> Result<()
     let mut out = stream;
     match request {
         Request::Ping => {
-            ipc::send_response(&mut out, &Response::Pong { version: crate::VERSION.to_owned() })?;
+            ipc::send_response(
+                &mut out,
+                &Response::Pong {
+                    version: crate::VERSION.to_owned(),
+                },
+            )?;
             ipc::send_response(&mut out, &Response::Done(None))
         }
         Request::Status => {
@@ -329,9 +339,18 @@ fn handle(stream: UnixStream, session: &mut Option<crate::Session>) -> Result<()
             };
             lines.finish().map_err(ipc::Error::Io)?;
             let mut out = lines.into_inner();
-            ipc::send_response(&mut out, &Response::Done(outcome.err().map(|e| e.to_string())))
+            ipc::send_response(
+                &mut out,
+                &Response::Done(outcome.err().map(|e| e.to_string())),
+            )
         }
-        Request::Hint { after, dry_run, explain, measure, deep } => {
+        Request::Hint {
+            after,
+            dry_run,
+            explain,
+            measure,
+            deep,
+        } => {
             // Rebuilt rather than passed through, so the daemon runs the
             // command the client asked for and not a string it was handed.
             let mut args: Vec<String> = Vec::new();
@@ -392,7 +411,9 @@ fn handle(stream: UnixStream, session: &mut Option<crate::Session>) -> Result<()
 /// Held across requests — that is the entire point of M5s-b — but never
 /// held *broken*: a failure to open leaves the slot empty so the next
 /// request retries rather than inheriting a dead connection.
-fn open_session(slot: &mut Option<crate::Session>) -> Result<&mut crate::Session, Box<dyn std::error::Error>> {
+fn open_session(
+    slot: &mut Option<crate::Session>,
+) -> Result<&mut crate::Session, Box<dyn std::error::Error>> {
     if slot.is_none() {
         *slot = Some(crate::Session::open()?);
     }
@@ -414,8 +435,13 @@ fn failed_dependency(message: &str) -> Option<&'static str> {
     let m = message.to_ascii_lowercase();
     if m.contains("uictl") || m.contains("uinput") {
         Some("uictld is not answering")
-    } else if m.contains("org.muvor.shell") || m.contains("serviceunknown") || m.contains("name is not activatable") {
-        Some("the muvor extension is not there — was gnome-shell restarted, or the extension disabled?")
+    } else if m.contains("org.muvor.shell")
+        || m.contains("serviceunknown")
+        || m.contains("name is not activatable")
+    {
+        Some(
+            "the muvor extension is not there — was gnome-shell restarted, or the extension disabled?",
+        )
     } else if m.contains("at-spi") || m.contains("a11y") {
         Some("the accessibility bus is not answering")
     } else {
@@ -463,7 +489,9 @@ pub fn run_remote(request: &Request, out: &mut dyn Write) -> Option<Fallible> {
             // half-finished command as a success: an overlay may still be up,
             // and the extension's deadman is what ends it (§5.1).
             Err(ipc::Error::Closed) => {
-                return Some(Err("the muvor daemon closed the connection mid-command".into()))
+                return Some(Err(
+                    "the muvor daemon closed the connection mid-command".into()
+                ));
             }
             Err(e) => return Some(Err(Box::new(e))),
         }
@@ -508,8 +536,14 @@ mod tests {
         let start = std::time::Instant::now();
         let result = handle(accepted, &mut None);
         let elapsed = start.elapsed();
-        assert!(result.is_err(), "a silent client must not be read as success");
-        assert!(elapsed < std::time::Duration::from_secs(3), "took {elapsed:?}, longer than the 2 s timeout allows");
+        assert!(
+            result.is_err(),
+            "a silent client must not be read as success"
+        );
+        assert!(
+            elapsed < std::time::Duration::from_secs(3),
+            "took {elapsed:?}, longer than the 2 s timeout allows"
+        );
     }
 
     /// The timeout must not cost the ordinary case anything: a client that

@@ -6,7 +6,7 @@
 //! test can assert rather than a claim a comment makes (doctrine: *a comment
 //! is not a mechanism*).
 
-use crate::wire::{Header, Op, ResultCode, CLIENT_NAME_MAX, HEADER_LEN, MAX_PAYLOAD};
+use crate::wire::{CLIENT_NAME_MAX, HEADER_LEN, Header, MAX_PAYLOAD, Op, ResultCode};
 
 /// `WIRE.md` §5B.1 — the kernel's `KEY_MAX`.
 const KEY_MAX: u16 = 767;
@@ -56,7 +56,13 @@ pub fn validate_frame(frame: &[u8], st: ConnState) -> Result<(), ResultCode> {
 
     // WIRE.md §2.3: command payloads are exact-size, never "at least".
     // HELLO is the one `>=`, for the reason §3.1 gives.
-    let exact = |n: usize| if declared == n { Ok(()) } else { Err(ResultCode::ERR_PAYLOAD_INVALID) };
+    let exact = |n: usize| {
+        if declared == n {
+            Ok(())
+        } else {
+            Err(ResultCode::ERR_PAYLOAD_INVALID)
+        }
+    };
 
     match op {
         Op::Ping | Op::ConfirmSubscribe => exact(0)?,

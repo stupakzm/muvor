@@ -20,18 +20,32 @@ pub enum Json {
 
 impl Json {
     pub fn get(&self, k: &str) -> Option<&Json> {
-        match self { Self::Obj(m) => m.get(k), _ => None }
+        match self {
+            Self::Obj(m) => m.get(k),
+            _ => None,
+        }
     }
     pub fn arr(&self) -> &[Json] {
-        match self { Self::Arr(v) => v, _ => &[] }
+        match self {
+            Self::Arr(v) => v,
+            _ => &[],
+        }
     }
     pub fn str(&self) -> &str {
-        match self { Self::Str(s) => s, _ => "" }
+        match self {
+            Self::Str(s) => s,
+            _ => "",
+        }
     }
     pub fn num(&self) -> f64 {
-        match self { Self::Num(n) => *n, _ => f64::NAN }
+        match self {
+            Self::Num(n) => *n,
+            _ => f64::NAN,
+        }
     }
-    pub fn usize(&self) -> usize { self.num() as usize }
+    pub fn usize(&self) -> usize {
+        self.num() as usize
+    }
 }
 
 pub fn parse(s: &str) -> Result<Json, String> {
@@ -39,12 +53,16 @@ pub fn parse(s: &str) -> Result<Json, String> {
     let mut i = 0usize;
     let v = value(b, &mut i)?;
     ws(b, &mut i);
-    if i != b.len() { return Err(format!("trailing input at byte {i}")); }
+    if i != b.len() {
+        return Err(format!("trailing input at byte {i}"));
+    }
     Ok(v)
 }
 
 fn ws(b: &[u8], i: &mut usize) {
-    while *i < b.len() && matches!(b[*i], b' ' | b'\t' | b'\n' | b'\r') { *i += 1; }
+    while *i < b.len() && matches!(b[*i], b' ' | b'\t' | b'\n' | b'\r') {
+        *i += 1;
+    }
 }
 
 fn value(b: &[u8], i: &mut usize) -> Result<Json, String> {
@@ -62,15 +80,21 @@ fn value(b: &[u8], i: &mut usize) -> Result<Json, String> {
 }
 
 fn lit(b: &[u8], i: &mut usize, w: &str, v: Json) -> Result<Json, String> {
-    if b[*i..].starts_with(w.as_bytes()) { *i += w.len(); Ok(v) }
-    else { Err(format!("bad literal at {i}")) }
+    if b[*i..].starts_with(w.as_bytes()) {
+        *i += w.len();
+        Ok(v)
+    } else {
+        Err(format!("bad literal at {i}"))
+    }
 }
 
 fn number(b: &[u8], i: &mut usize) -> Result<Json, String> {
     let st = *i;
-    while *i < b.len()
-        && matches!(b[*i], b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9') { *i += 1; }
-    std::str::from_utf8(&b[st..*i]).ok()
+    while *i < b.len() && matches!(b[*i], b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9') {
+        *i += 1;
+    }
+    std::str::from_utf8(&b[st..*i])
+        .ok()
         .and_then(|s| s.parse().ok())
         .map(Json::Num)
         .ok_or_else(|| format!("bad number at {st}"))
@@ -81,16 +105,23 @@ fn string(b: &[u8], i: &mut usize) -> Result<String, String> {
     let mut out = String::new();
     while *i < b.len() {
         match b[*i] {
-            b'"' => { *i += 1; return Ok(out); }
+            b'"' => {
+                *i += 1;
+                return Ok(out);
+            }
             b'\\' => {
                 *i += 1;
                 let e = *b.get(*i).ok_or("escape at end")?;
                 *i += 1;
                 match e {
-                    b'"' => out.push('"'), b'\\' => out.push('\\'),
-                    b'/' => out.push('/'), b'n' => out.push('\n'),
-                    b't' => out.push('\t'), b'r' => out.push('\r'),
-                    b'b' => out.push('\u{8}'), b'f' => out.push('\u{c}'),
+                    b'"' => out.push('"'),
+                    b'\\' => out.push('\\'),
+                    b'/' => out.push('/'),
+                    b'n' => out.push('\n'),
+                    b't' => out.push('\t'),
+                    b'r' => out.push('\r'),
+                    b'b' => out.push('\u{8}'),
+                    b'f' => out.push('\u{c}'),
                     b'u' => {
                         let h = std::str::from_utf8(&b[*i..*i + 4]).map_err(|e| e.to_string())?;
                         let cp = u32::from_str_radix(h, 16).map_err(|e| e.to_string())?;
@@ -102,7 +133,9 @@ fn string(b: &[u8], i: &mut usize) -> Result<String, String> {
             }
             _ => {
                 let st = *i;
-                while *i < b.len() && b[*i] != b'"' && b[*i] != b'\\' { *i += 1; }
+                while *i < b.len() && b[*i] != b'"' && b[*i] != b'\\' {
+                    *i += 1;
+                }
                 out.push_str(std::str::from_utf8(&b[st..*i]).map_err(|e| e.to_string())?);
             }
         }
@@ -114,13 +147,21 @@ fn array(b: &[u8], i: &mut usize) -> Result<Json, String> {
     *i += 1;
     let mut v = Vec::new();
     ws(b, i);
-    if b.get(*i) == Some(&b']') { *i += 1; return Ok(Json::Arr(v)); }
+    if b.get(*i) == Some(&b']') {
+        *i += 1;
+        return Ok(Json::Arr(v));
+    }
     loop {
         v.push(value(b, i)?);
         ws(b, i);
         match b.get(*i) {
-            Some(b',') => { *i += 1; }
-            Some(b']') => { *i += 1; return Ok(Json::Arr(v)); }
+            Some(b',') => {
+                *i += 1;
+            }
+            Some(b']') => {
+                *i += 1;
+                return Ok(Json::Arr(v));
+            }
             _ => return Err(format!("bad array at {i}")),
         }
     }
@@ -130,18 +171,28 @@ fn object(b: &[u8], i: &mut usize) -> Result<Json, String> {
     *i += 1;
     let mut m = BTreeMap::new();
     ws(b, i);
-    if b.get(*i) == Some(&b'}') { *i += 1; return Ok(Json::Obj(m)); }
+    if b.get(*i) == Some(&b'}') {
+        *i += 1;
+        return Ok(Json::Obj(m));
+    }
     loop {
         ws(b, i);
         let k = string(b, i)?;
         ws(b, i);
-        if b.get(*i) != Some(&b':') { return Err(format!("expected ':' at {i}")); }
+        if b.get(*i) != Some(&b':') {
+            return Err(format!("expected ':' at {i}"));
+        }
         *i += 1;
         m.insert(k, value(b, i)?);
         ws(b, i);
         match b.get(*i) {
-            Some(b',') => { *i += 1; }
-            Some(b'}') => { *i += 1; return Ok(Json::Obj(m)); }
+            Some(b',') => {
+                *i += 1;
+            }
+            Some(b'}') => {
+                *i += 1;
+                return Ok(Json::Obj(m));
+            }
             _ => return Err(format!("bad object at {i}")),
         }
     }

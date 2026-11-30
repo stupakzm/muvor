@@ -33,7 +33,13 @@ pub enum Request {
     /// numbers §5.2 budgets are all printed *before* a human is involved, so
     /// sampling them should not cost a keystroke or ten seconds of somebody's
     /// keyboard (§2.5, M5s-d).
-    Hint { after: u64, dry_run: bool, explain: bool, measure: bool, deep: bool },
+    Hint {
+        after: u64,
+        dry_run: bool,
+        explain: bool,
+        measure: bool,
+        deep: bool,
+    },
     /// What the daemon is holding: the mirror, per application (§2.5, M5s-c).
     ///
     /// Without this the mirror is unobservable from outside the daemon —
@@ -45,7 +51,9 @@ pub enum Request {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Response {
-    Pong { version: String },
+    Pong {
+        version: String,
+    },
     /// One line of output, without its newline.
     Line(String),
     /// The command finished. `None` is success; `Some` carries the error the
@@ -66,7 +74,13 @@ impl Request {
         match self {
             Self::Ping => v.push(T_PING),
             Self::Status => v.push(T_STATUS),
-            Self::Hint { after, dry_run, explain, measure, deep } => {
+            Self::Hint {
+                after,
+                dry_run,
+                explain,
+                measure,
+                deep,
+            } => {
                 v.push(T_HINT);
                 v.extend_from_slice(&after.to_le_bytes());
                 v.push(u8::from(*dry_run));
@@ -127,7 +141,9 @@ impl Response {
 
     fn parse(b: &[u8]) -> Result<Self, Error> {
         match b.first() {
-            Some(&T_PONG) => Ok(Self::Pong { version: take_str(&b[1..])?.0 }),
+            Some(&T_PONG) => Ok(Self::Pong {
+                version: take_str(&b[1..])?.0,
+            }),
             Some(&T_LINE) => Ok(Self::Line(take_str(&b[1..])?.0)),
             Some(&T_DONE) => {
                 let (s, used) = take_str(&b[1..])?;
@@ -247,7 +263,10 @@ pub struct Lines<W: Write> {
 
 impl<W: Write> Lines<W> {
     pub fn new(out: W) -> Self {
-        Self { out, buf: Vec::with_capacity(256) }
+        Self {
+            out,
+            buf: Vec::with_capacity(256),
+        }
     }
 
     /// Emit whatever is left without a trailing newline.
@@ -301,13 +320,25 @@ mod tests {
         round_trip_request(Request::Ping);
         round_trip_request(Request::Status);
         round_trip_request(Request::Hint {
-            after: 5, dry_run: true, explain: false, measure: false, deep: false,
+            after: 5,
+            dry_run: true,
+            explain: false,
+            measure: false,
+            deep: false,
         });
         round_trip_request(Request::Hint {
-            after: 0, dry_run: false, explain: true, measure: false, deep: true,
+            after: 0,
+            dry_run: false,
+            explain: true,
+            measure: false,
+            deep: true,
         });
         round_trip_request(Request::Hint {
-            after: 0, dry_run: true, explain: true, measure: true, deep: true,
+            after: 0,
+            dry_run: true,
+            explain: true,
+            measure: true,
+            deep: true,
         });
     }
 
@@ -324,7 +355,13 @@ mod tests {
         assert_eq!(old.len(), 11);
         assert_eq!(
             Request::parse(&old).expect("11-byte hint"),
-            Request::Hint { after: 7, dry_run: true, explain: false, measure: false, deep: false }
+            Request::Hint {
+                after: 7,
+                dry_run: true,
+                explain: false,
+                measure: false,
+                deep: false
+            }
         );
 
         let mut pre_deep = old.clone();
@@ -332,14 +369,22 @@ mod tests {
         assert_eq!(pre_deep.len(), 12);
         assert_eq!(
             Request::parse(&pre_deep).expect("12-byte hint"),
-            Request::Hint { after: 7, dry_run: true, explain: false, measure: true, deep: false }
+            Request::Hint {
+                after: 7,
+                dry_run: true,
+                explain: false,
+                measure: true,
+                deep: false
+            }
         );
     }
 
     #[test]
     fn responses_survive_the_wire() {
         for r in [
-            Response::Pong { version: "0.1.0".into() },
+            Response::Pong {
+                version: "0.1.0".into(),
+            },
             Response::Line(String::new()),
             Response::Line("typed            aa  after 9373 ms".into()),
             Response::Done(None),
@@ -357,13 +402,19 @@ mod tests {
     fn an_empty_error_is_still_an_error() {
         let mut wire = Vec::new();
         send_response(&mut wire, &Response::Done(Some(String::new()))).expect("send");
-        assert_eq!(read_response(&mut wire.as_slice()).expect("read"), Response::Done(Some(String::new())));
+        assert_eq!(
+            read_response(&mut wire.as_slice()).expect("read"),
+            Response::Done(Some(String::new()))
+        );
     }
 
     #[test]
     fn a_clean_close_between_frames_is_not_an_error() {
         let empty: Vec<u8> = Vec::new();
-        assert!(matches!(read_request(&mut empty.as_slice()), Err(Error::Closed)));
+        assert!(matches!(
+            read_request(&mut empty.as_slice()),
+            Err(Error::Closed)
+        ));
     }
 
     #[test]
@@ -378,7 +429,10 @@ mod tests {
     fn an_absurd_length_is_refused_before_it_is_allocated() {
         let mut wire = Vec::new();
         wire.extend_from_slice(&u32::MAX.to_le_bytes());
-        assert!(matches!(read_response(&mut wire.as_slice()), Err(Error::Malformed)));
+        assert!(matches!(
+            read_response(&mut wire.as_slice()),
+            Err(Error::Malformed)
+        ));
     }
 
     #[test]
@@ -390,9 +444,18 @@ mod tests {
 
         let wire = lines.into_inner();
         let mut r = wire.as_slice();
-        assert_eq!(read_response(&mut r).unwrap(), Response::Line("first".into()));
-        assert_eq!(read_response(&mut r).unwrap(), Response::Line("second".into()));
-        assert_eq!(read_response(&mut r).unwrap(), Response::Line("partial".into()));
+        assert_eq!(
+            read_response(&mut r).unwrap(),
+            Response::Line("first".into())
+        );
+        assert_eq!(
+            read_response(&mut r).unwrap(),
+            Response::Line("second".into())
+        );
+        assert_eq!(
+            read_response(&mut r).unwrap(),
+            Response::Line("partial".into())
+        );
     }
 
     /// A blank line is output too — the hint's layout depends on them.
@@ -403,7 +466,10 @@ mod tests {
         let wire = lines.into_inner();
         let mut r = wire.as_slice();
         assert_eq!(read_response(&mut r).unwrap(), Response::Line("a".into()));
-        assert_eq!(read_response(&mut r).unwrap(), Response::Line(String::new()));
+        assert_eq!(
+            read_response(&mut r).unwrap(),
+            Response::Line(String::new())
+        );
         assert_eq!(read_response(&mut r).unwrap(), Response::Line("b".into()));
     }
 }

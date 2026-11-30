@@ -15,11 +15,11 @@ pub mod occlude;
 pub mod place;
 
 pub use detect::{
-    grid, opaque_block, revalidate, targets_in, Claim as CvClaim, Fingerprint, Found, Params,
-    Rect, Verdict as CvVerdict, MAX_DRIFT, MIN_IOU,
+    Claim as CvClaim, Fingerprint, Found, MAX_DRIFT, MIN_IOU, Params, Rect, Verdict as CvVerdict,
+    grid, opaque_block, revalidate, targets_in,
 };
 pub use free::{Dir, Free};
-pub use occlude::{is_covered, visible_fraction};
-pub use motion::{Button, Cmd as MotionCmd, Ev as MotionEv, Key as MotionKey, Motion};
 pub use label::{Alphabet, Labels, Point, Progress, Typing};
-pub use place::{place, place_all, Placement, Side, BADGE_H, BADGE_W};
+pub use motion::{Button, Cmd as MotionCmd, Ev as MotionEv, Key as MotionKey, Motion};
+pub use occlude::{is_covered, visible_fraction};
+pub use place::{BADGE_H, BADGE_W, Placement, Side, place, place_all};

@@ -171,8 +171,16 @@ pub fn same_spot(a: WindowRect, b: WindowRect) -> bool {
 /// path, so the choice is total and reproducible rather than dependent on
 /// which arrived first.
 pub fn prefer(a: (WindowRect, Role, &str), b: (WindowRect, Role, &str)) -> std::cmp::Ordering {
-    let rank = |r: Role| ACTIONABLE.iter().position(|x| *x == r).unwrap_or(usize::MAX);
-    a.0.area().cmp(&b.0.area()).then_with(|| rank(a.1).cmp(&rank(b.1))).then_with(|| a.2.cmp(b.2))
+    let rank = |r: Role| {
+        ACTIONABLE
+            .iter()
+            .position(|x| *x == r)
+            .unwrap_or(usize::MAX)
+    };
+    a.0.area()
+        .cmp(&b.0.area())
+        .then_with(|| rank(a.1).cmp(&rank(b.1)))
+        .then_with(|| a.2.cmp(b.2))
 }
 
 /// The state half of §4.4, on its own because `Collection.GetMatches` can
@@ -267,7 +275,10 @@ mod tests {
 
     #[test]
     fn a_plain_button_is_a_target() {
-        assert_eq!(keep(Role::Button, good(), WindowRect::new(40, 20, 90, 34), FRAME), Ok(()));
+        assert_eq!(
+            keep(Role::Button, good(), WindowRect::new(40, 20, 90, 34), FRAME),
+            Ok(())
+        );
     }
 
     /// gnome-terminal, measured 2026-08-18: a `page tab` reporting
@@ -275,7 +286,12 @@ mod tests {
     #[test]
     fn negative_one_page_tab_is_rejected() {
         assert_eq!(
-            keep(Role::PageTab, good(), WindowRect::new(-1, -1, -1, -1), FRAME),
+            keep(
+                Role::PageTab,
+                good(),
+                WindowRect::new(-1, -1, -1, -1),
+                FRAME
+            ),
             Err(Reject::Degenerate)
         );
     }
@@ -284,7 +300,12 @@ mod tests {
     #[test]
     fn int32_min_sentinel_is_rejected() {
         assert_eq!(
-            keep(Role::ToggleButton, good(), WindowRect::new(i32::MIN, i32::MIN, 36, 46), FRAME),
+            keep(
+                Role::ToggleButton,
+                good(),
+                WindowRect::new(i32::MIN, i32::MIN, 36, 46),
+                FRAME
+            ),
             Err(Reject::Degenerate)
         );
     }
@@ -315,7 +336,12 @@ mod tests {
     #[test]
     fn a_container_the_size_of_the_window_is_not_a_target() {
         assert_eq!(
-            keep(Role::ListItem, good(), WindowRect::new(0, 0, 1920, 1048), FRAME),
+            keep(
+                Role::ListItem,
+                good(),
+                WindowRect::new(0, 0, 1920, 1048),
+                FRAME
+            ),
             Err(Reject::Container)
         );
     }
@@ -323,14 +349,27 @@ mod tests {
     #[test]
     fn a_row_scrolled_out_of_the_viewport_is_not_a_target() {
         assert_eq!(
-            keep(Role::ListItem, good(), WindowRect::new(10, -400, 800, 40), FRAME),
+            keep(
+                Role::ListItem,
+                good(),
+                WindowRect::new(10, -400, 800, 40),
+                FRAME
+            ),
             Err(Reject::OffFrame)
         );
     }
 
     #[test]
     fn a_half_scrolled_row_is_still_a_target() {
-        assert_eq!(keep(Role::ListItem, good(), WindowRect::new(10, -10, 800, 40), FRAME), Ok(()));
+        assert_eq!(
+            keep(
+                Role::ListItem,
+                good(),
+                WindowRect::new(10, -10, 800, 40),
+                FRAME
+            ),
+            Ok(())
+        );
     }
 
     /// gnome-shell, measured 2026-08-19: the Clutter stage reports its own
@@ -342,10 +381,21 @@ mod tests {
         let activities = WindowRect::new(0, 55, 99, 56);
         let stage = Some(WindowRect::new(0, 55, 99, 56));
         let elsewhere = WindowRect::new(900, 400, 120, 40);
-        assert_eq!(keep(Role::ToggleButton, good(), elsewhere, stage), Err(Reject::OffFrame));
+        assert_eq!(
+            keep(Role::ToggleButton, good(), elsewhere, stage),
+            Err(Reject::OffFrame)
+        );
         assert_eq!(keep(Role::ToggleButton, good(), elsewhere, None), Ok(()));
         // ... and a degenerate rect is still degenerate without a clip.
-        assert_eq!(keep(Role::ToggleButton, good(), WindowRect::new(-1, -1, -1, -1), None), Err(Reject::Degenerate));
+        assert_eq!(
+            keep(
+                Role::ToggleButton,
+                good(),
+                WindowRect::new(-1, -1, -1, -1),
+                None
+            ),
+            Err(Reject::Degenerate)
+        );
         assert_eq!(keep(Role::ToggleButton, good(), activities, None), Ok(()));
     }
 
@@ -375,7 +425,13 @@ mod tests {
 
     #[test]
     fn unknown_roles_are_not_guessed_at() {
-        assert_eq!(keep(Role::Filler, good(), WindowRect::new(40, 20, 90, 34), FRAME), Err(Reject::Role));
-        assert_eq!(keep(Role::Panel, good(), WindowRect::new(40, 20, 90, 34), FRAME), Err(Reject::Role));
+        assert_eq!(
+            keep(Role::Filler, good(), WindowRect::new(40, 20, 90, 34), FRAME),
+            Err(Reject::Role)
+        );
+        assert_eq!(
+            keep(Role::Panel, good(), WindowRect::new(40, 20, 90, 34), FRAME),
+            Err(Reject::Role)
+        );
     }
 }

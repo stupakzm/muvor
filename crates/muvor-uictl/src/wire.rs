@@ -39,10 +39,21 @@ impl Op {
     pub fn from_u16(v: u16) -> Option<Self> {
         use Op::*;
         Some(match v {
-            0 => Invalid, 1 => Ping, 2 => MoveAbs, 3 => Hello, 4 => KeyTap,
-            5 => KeySequence, 6 => KeyDown, 7 => KeyUp, 8 => ConfirmSubscribe,
-            9 => ConfirmRequest, 10 => ConfirmDecide, 11 => Button,
-            12 => MoveRel, 13 => Scroll, 14 => Batch,
+            0 => Invalid,
+            1 => Ping,
+            2 => MoveAbs,
+            3 => Hello,
+            4 => KeyTap,
+            5 => KeySequence,
+            6 => KeyDown,
+            7 => KeyUp,
+            8 => ConfirmSubscribe,
+            9 => ConfirmRequest,
+            10 => ConfirmDecide,
+            11 => Button,
+            12 => MoveRel,
+            13 => Scroll,
+            14 => Batch,
             _ => return None,
         })
     }
@@ -68,7 +79,9 @@ impl ResultCode {
     pub const ERR_KEY_ALREADY_HELD: Self = Self(12);
     pub const ERR_KEY_NOT_HELD: Self = Self(14);
 
-    pub fn is_ok(self) -> bool { self == Self::OK }
+    pub fn is_ok(self) -> bool {
+        self == Self::OK
+    }
 }
 
 /// `WIRE.md` §2.5 — **advisory only**. The daemon must never key a decision
@@ -144,7 +157,10 @@ impl BatchItem {
         match self {
             Self::MoveAbs { x, y } => (Op::MoveAbs, x, y),
             Self::MoveRel { dx, dy } => (Op::MoveRel, dx, dy),
-            Self::Scroll { notches_v, notches_h } => (Op::Scroll, notches_v, notches_h),
+            Self::Scroll {
+                notches_v,
+                notches_h,
+            } => (Op::Scroll, notches_v, notches_h),
             Self::Button { code, down } => (Op::Button, code as i32, i32::from(down)),
             Self::KeyDown { keycode } => (Op::KeyDown, i32::from(keycode), 0),
             Self::KeyUp { keycode } => (Op::KeyUp, i32::from(keycode), 0),
@@ -167,11 +183,27 @@ pub const BATCH_MAX_ITEMS: usize = 16;
 #[derive(Debug, Clone)]
 pub enum Request<'a> {
     Ping,
-    Hello { proto_min: u16, proto_max: u16, client_name: &'a str },
-    MoveAbs { x: i32, y: i32 },
-    MoveRel { dx: i32, dy: i32 },
-    Scroll { notches_v: i32, notches_h: i32 },
-    Button { code: Button, down: bool },
+    Hello {
+        proto_min: u16,
+        proto_max: u16,
+        client_name: &'a str,
+    },
+    MoveAbs {
+        x: i32,
+        y: i32,
+    },
+    MoveRel {
+        dx: i32,
+        dy: i32,
+    },
+    Scroll {
+        notches_v: i32,
+        notches_h: i32,
+    },
+    Button {
+        code: Button,
+        down: bool,
+    },
     Batch(&'a [BatchItem]),
 }
 
@@ -249,7 +281,11 @@ impl Request<'_> {
 
         match *self {
             Self::Ping => {}
-            Self::Hello { proto_min, proto_max, client_name } => {
+            Self::Hello {
+                proto_min,
+                proto_max,
+                client_name,
+            } => {
                 if !valid_client_name(client_name) {
                     return Err(EncodeError::BadClientName);
                 }
@@ -273,7 +309,10 @@ impl Request<'_> {
                 out[0..4].copy_from_slice(&dx.to_le_bytes());
                 out[4..8].copy_from_slice(&dy.to_le_bytes());
             }
-            Self::Scroll { notches_v, notches_h } => {
+            Self::Scroll {
+                notches_v,
+                notches_h,
+            } => {
                 if notches_v == 0 && notches_h == 0 {
                     return Err(EncodeError::ZeroDelta);
                 }
@@ -304,9 +343,7 @@ impl Request<'_> {
 /// to be a name: non-empty, printable ASCII, and short enough to NUL-terminate
 /// inside 32 bytes.
 pub fn valid_client_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() < CLIENT_NAME_MAX
-        && name.bytes().all(|b| b.is_ascii_graphic())
+    !name.is_empty() && name.len() < CLIENT_NAME_MAX && name.bytes().all(|b| b.is_ascii_graphic())
 }
 
 /// `WIRE.md` §3.4 — the HELLO answer. A client MUST accept any response of at
@@ -337,16 +374,13 @@ impl HelloResponse {
             return None;
         }
         let u16at = |o: usize| u16::from_le_bytes([body[o], body[o + 1]]);
-        let u32at = |o: usize| {
-            u32::from_le_bytes([body[o], body[o + 1], body[o + 2], body[o + 3]])
-        };
+        let u32at = |o: usize| u32::from_le_bytes([body[o], body[o + 1], body[o + 2], body[o + 3]]);
         Some(Self {
             proto_selected: u16at(0),
             device_caps: u16at(2),
             abs_range_max: u32at(4),
             opcode_bitmap: u64::from_le_bytes([
-                body[8], body[9], body[10], body[11],
-                body[12], body[13], body[14], body[15],
+                body[8], body[9], body[10], body[11], body[12], body[13], body[14], body[15],
             ]),
             daemon_version: u32at(16),
             // body[20..24] is `reserved`, MUST be zero — checked by the caller

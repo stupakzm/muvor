@@ -26,11 +26,11 @@
 
 use atspi::proxy::accessible::AccessibleProxy;
 use atspi::proxy::component::ComponentProxy;
-use atspi::{zbus, AccessibilityConnection, CoordType, Role, State};
+use atspi::{AccessibilityConnection, CoordType, Role, State, zbus};
 
+use crate::Error;
 use crate::bus::call;
 use crate::target::{Frame, Target, WindowRect};
-use crate::Error;
 
 /// How deep the point-descent may go before it is treated as a loop.
 ///
@@ -243,8 +243,7 @@ pub(crate) async fn verify(
     // going to happen anyway pays nothing for it.
     if !hit {
         for root in retry_roots(conn, frame, claim).await {
-            let from_root =
-                descend(conn, &claim.bus_name, &root, claim.x, claim.y, space).await?;
+            let from_root = descend(conn, &claim.bus_name, &root, claim.x, claim.y, space).await?;
             if from_root.is_empty() {
                 continue;
             }
@@ -279,11 +278,19 @@ pub(crate) async fn verify(
             None => Verdict::Gone("the point resolves to nothing".into()),
         }
     };
-    Ok(Verified { verdict, chain, bounds: Some(bounds) })
+    Ok(Verified {
+        verdict,
+        chain,
+        bounds: Some(bounds),
+    })
 }
 
 fn gone(e: Error) -> Verified {
-    Verified { verdict: Verdict::Gone(e.to_string()), chain: Vec::new(), bounds: None }
+    Verified {
+        verdict: Verdict::Gone(e.to_string()),
+        chain: Vec::new(),
+        bounds: None,
+    }
 }
 
 fn contains(r: &WindowRect, x: i32, y: i32) -> bool {
@@ -339,7 +346,9 @@ async fn passes(dbus: &zbus::Connection, bus: &str, step: &Step) -> bool {
     match step.role {
         Some(r) if crate::filter::PASSIVE.contains(&r) => true,
         Some(Role::Invalid) => {
-            let Ok(proxy) = accessible(dbus, bus, &step.path).await else { return false };
+            let Ok(proxy) = accessible(dbus, bus, &step.path).await else {
+                return false;
+            };
             match call("ancestry role name", proxy.get_role_name()).await {
                 Ok(n) => crate::filter::PASSIVE_ROLE_NAMES.contains(&n.as_str()),
                 Err(_) => false,
@@ -369,7 +378,9 @@ async fn twin(dbus: &zbus::Connection, bus: &str, step: &Step, claim: &Claim) ->
     if claim.name.is_empty() || step.name != claim.name {
         return false;
     }
-    let Ok(proxy) = accessible(dbus, bus, &step.path).await else { return false };
+    let Ok(proxy) = accessible(dbus, bus, &step.path).await else {
+        return false;
+    };
     match crate::bus::extents(dbus, &proxy).await {
         Ok(b) => crate::filter::same_spot(b, claim.bounds),
         Err(_) => false,
@@ -413,7 +424,10 @@ async fn ancestry(conn: &AccessibilityConnection, claim: &Claim, hit: &Step) -> 
         let next_bus = parent.name_as_str().unwrap_or(&bus).to_owned();
         let (role, name) = match accessible(dbus, &next_bus, &path).await {
             Ok(p) => match call("ancestry role", p.get_role()).await {
-                Ok(r) => (Some(r), call("ancestry name", p.name()).await.unwrap_or_default()),
+                Ok(r) => (
+                    Some(r),
+                    call("ancestry name", p.name()).await.unwrap_or_default(),
+                ),
                 Err(_) => (None, String::new()),
             },
             Err(_) => (None, String::new()),
@@ -450,8 +464,12 @@ async fn retry_roots(conn: &AccessibilityConnection, frame: &Frame, claim: &Clai
     let mut path = claim.path.clone();
 
     for _ in 0..MAX_DEPTH {
-        let Ok(proxy) = accessible(dbus, &bus, &path).await else { break };
-        let Ok(parent) = call("retry parent", proxy.parent()).await else { break };
+        let Ok(proxy) = accessible(dbus, &bus, &path).await else {
+            break;
+        };
+        let Ok(parent) = call("retry parent", proxy.parent()).await else {
+            break;
+        };
         let next = parent.path_as_str().to_owned();
         // The frame is where this started and it already answered.
         if next.ends_with("/null") || next == path || next == frame.path {
@@ -494,7 +512,9 @@ async fn descend(
     let mut path = root.to_owned();
 
     for _ in 0..MAX_DEPTH {
-        let Ok(component) = component(dbus, &bus, &path).await else { break };
+        let Ok(component) = component(dbus, &bus, &path).await else {
+            break;
+        };
         let Ok(next) = call("at-point", component.get_accessible_at_point(x, y, space)).await
         else {
             break;
@@ -509,7 +529,10 @@ async fn descend(
         let next_bus = next.name_as_str().unwrap_or(&bus).to_owned();
         let (role, name) = match accessible(dbus, &next_bus, &next_path).await {
             Ok(p) => match call("at-point role", p.get_role()).await {
-                Ok(r) => (Some(r), call("at-point name", p.name()).await.unwrap_or_default()),
+                Ok(r) => (
+                    Some(r),
+                    call("at-point name", p.name()).await.unwrap_or_default(),
+                ),
                 // Reached, but not answering: a node handed back by
                 // `GetAccessibleAtPoint` that will not say what it is.
                 // Measured in Nautilus, where a dismissed popover leaves
@@ -519,7 +542,11 @@ async fn descend(
             },
             Err(_) => (None, String::new()),
         };
-        chain.push(Step { role, name, path: next_path.clone() });
+        chain.push(Step {
+            role,
+            name,
+            path: next_path.clone(),
+        });
         bus = next_bus;
         path = next_path;
     }
@@ -592,22 +619,26 @@ mod tests {
         assert!(Verdict::Ok.is_ok());
         assert!(!Verdict::Gone("x".into()).is_ok());
         assert!(!Verdict::Changed("x".into()).is_ok());
-        assert!(!Verdict::Covered(Step {
-            role: Some(Role::Button),
-            name: "Cancel".into(),
-            path: "/p".into()
-        })
-        .is_ok());
+        assert!(
+            !Verdict::Covered(Step {
+                role: Some(Role::Button),
+                name: "Cancel".into(),
+                path: "/p".into()
+            })
+            .is_ok()
+        );
         // Decoration inside the target is clickable — check 2 has always
         // said "or to something inside it"; until 2026-08-19 it could not
         // see it, because GTK4's one-hop answer leaves no ancestors in the
         // chain to recognise.
-        assert!(Verdict::Inside(Step {
-            role: Some(Role::Label),
-            name: "Videos".into(),
-            path: "/p".into()
-        })
-        .is_ok());
+        assert!(
+            Verdict::Inside(Step {
+                role: Some(Role::Label),
+                name: "Videos".into(),
+                path: "/p".into()
+            })
+            .is_ok()
+        );
     }
 
     /// The rule the `Inside` verdict rests on, and it is an allow-list.

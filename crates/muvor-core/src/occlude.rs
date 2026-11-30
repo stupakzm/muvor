@@ -137,7 +137,7 @@ mod tests {
     #[test]
     fn a_cover_reaching_outside_the_rectangle_is_clipped() {
         let r = Rect::new(50, 50, 100, 100);
-        let above = [Rect::new(0, 0, 1000, 100)];   // covers rows 50..99
+        let above = [Rect::new(0, 0, 1000, 100)]; // covers rows 50..99
         assert!((visible_fraction(r, &above) - 0.5).abs() < 1e-9);
     }
 

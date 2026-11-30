@@ -6,12 +6,12 @@
 
 mod json;
 
-use json::{hex, Json};
-use muvor_uictl::validate::{validate_frame, ConnState};
-use muvor_uictl::wire::{
-    BatchItem, Button, Header, HelloResponse, Op, Request, SourceTag, HEADER_LEN,
-};
+use json::{Json, hex};
 use muvor_uictl::ResultCode;
+use muvor_uictl::validate::{ConnState, validate_frame};
+use muvor_uictl::wire::{
+    BatchItem, Button, HEADER_LEN, Header, HelloResponse, Op, Request, SourceTag,
+};
 
 /// Vectors muvor deliberately does not encode, and why. Listed rather than
 /// silently skipped: a suite that quietly ignores a third of its oracle is
@@ -19,9 +19,18 @@ use muvor_uictl::ResultCode;
 const NOT_ENCODED: &[(&str, &str)] = &[
     ("R8", "KEY_TAP — muvor injects no keys (plan.md §3.3)"),
     ("R9", "KEY_SEQUENCE — as above"),
-    ("R10", "KEY_DOWN as a standalone frame — only ever a BATCH sub-op here"),
-    ("R11", "KEY_UP as a standalone frame — only ever a BATCH sub-op here"),
-    ("R13", "CONFIRM_SUBSCRIBE — muvor must not take the confirm role"),
+    (
+        "R10",
+        "KEY_DOWN as a standalone frame — only ever a BATCH sub-op here",
+    ),
+    (
+        "R11",
+        "KEY_UP as a standalone frame — only ever a BATCH sub-op here",
+    ),
+    (
+        "R13",
+        "CONFIRM_SUBSCRIBE — muvor must not take the confirm role",
+    ),
     ("R14", "CONFIRM_DECIDE — as above"),
 ];
 
@@ -74,7 +83,10 @@ fn requests_encode_byte_exact() {
     let mut buf = vec![0u8; HEADER_LEN + muvor_uictl::wire::MAX_PAYLOAD];
     let mut checked = 0;
 
-    for v in vs.iter().filter(|v| v.get("kind").map(Json::str) == Some("request")) {
+    for v in vs
+        .iter()
+        .filter(|v| v.get("kind").map(Json::str) == Some("request"))
+    {
         let id = v.get("id").unwrap().str().to_string();
         if NOT_ENCODED.iter().any(|(x, _)| *x == id) {
             continue;
@@ -112,8 +124,11 @@ fn requests_encode_byte_exact() {
             },
             Op::Button => Request::Button {
                 code: match u16::from_le_bytes([body[0], body[1]]) {
-                    272 => Button::Left, 273 => Button::Right, 274 => Button::Middle,
-                    275 => Button::Side, 276 => Button::Extra,
+                    272 => Button::Left,
+                    273 => Button::Right,
+                    274 => Button::Middle,
+                    275 => Button::Side,
+                    276 => Button::Extra,
                     c => panic!("vector {id}: button code {c}"),
                 },
                 down: body[2] == 1,
@@ -128,11 +143,16 @@ fn requests_encode_byte_exact() {
                         match Op::from_u16(u16::from_le_bytes([it[0], it[1]])).unwrap() {
                             Op::MoveAbs => BatchItem::MoveAbs { x: a, y: b },
                             Op::MoveRel => BatchItem::MoveRel { dx: a, dy: b },
-                            Op::Scroll => BatchItem::Scroll { notches_v: a, notches_h: b },
+                            Op::Scroll => BatchItem::Scroll {
+                                notches_v: a,
+                                notches_h: b,
+                            },
                             Op::Button => BatchItem::Button {
                                 code: match a {
-                                    272 => Button::Left, 273 => Button::Right,
-                                    274 => Button::Middle, 275 => Button::Side,
+                                    272 => Button::Left,
+                                    273 => Button::Right,
+                                    274 => Button::Middle,
+                                    275 => Button::Side,
                                     _ => Button::Extra,
                                 },
                                 down: b == 1,
@@ -144,7 +164,9 @@ fn requests_encode_byte_exact() {
                     })
                     .collect();
                 // Borrowed by the Request, so it must outlive the encode call.
-                let n = Request::Batch(&items).encode_into(&mut buf, tag, h.seq).unwrap();
+                let n = Request::Batch(&items)
+                    .encode_into(&mut buf, tag, h.seq)
+                    .unwrap();
                 assert_eq!(&buf[..n], &want[..], "vector {id} (BATCH) bytes differ");
                 checked += 1;
                 continue;
@@ -154,9 +176,12 @@ fn requests_encode_byte_exact() {
 
         let n = req.encode_into(&mut buf, tag, h.seq).unwrap();
         assert_eq!(
-            &buf[..n], &want[..],
+            &buf[..n],
+            &want[..],
             "vector {id} ({}) bytes differ\n got {:02x?}\nwant {:02x?}",
-            v.get("title").map(Json::str).unwrap_or(""), &buf[..n], want
+            v.get("title").map(Json::str).unwrap_or(""),
+            &buf[..n],
+            want
         );
         checked += 1;
     }
@@ -182,7 +207,11 @@ fn r4_negative_delta_is_two_complement_little_endian() {
     let n = Request::MoveRel { dx, dy }
         .encode_into(&mut buf, SourceTag(h.source_tag), h.seq)
         .unwrap();
-    assert_eq!(&buf[..n], &want[..], "R4 mismatch: sign or byte order is wrong");
+    assert_eq!(
+        &buf[..n],
+        &want[..],
+        "R4 mismatch: sign or byte order is wrong"
+    );
 }
 
 /// `WIRE.md` §9: for responses, decode and assert every field **except** the
@@ -203,8 +232,14 @@ fn hello_response_decodes_ignoring_varies() {
     let varies: Vec<(usize, usize)> = s2
         .get("varies")
         .map(|v| {
-            v.arr().iter()
-                .map(|r| (r.get("offset").unwrap().usize(), r.get("len").unwrap().usize()))
+            v.arr()
+                .iter()
+                .map(|r| {
+                    (
+                        r.get("offset").unwrap().usize(),
+                        r.get("len").unwrap().usize(),
+                    )
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -214,7 +249,10 @@ fn hello_response_decodes_ignoring_varies() {
     assert_eq!(r.proto_selected, 1);
     // abs_range_max is NOT in `varies`: it is the coordinate contract, so it
     // is asserted. INT16_MAX, per uinput.h.
-    assert_eq!(r.abs_range_max, 32767, "abs_range_max is the coordinate contract");
+    assert_eq!(
+        r.abs_range_max, 32767,
+        "abs_range_max is the coordinate contract"
+    );
     // `reserved` is the canary of §3.4 against uninitialised tail padding.
     assert_eq!(&payload[20..24], &[0, 0, 0, 0], "reserved must be zero");
 
@@ -229,19 +267,27 @@ fn hello_response_decodes_ignoring_varies() {
 fn rejected_frames_produce_expected_result() {
     let vs = load();
     let mut checked = 0;
-    for v in vs.iter().filter(|v| v.get("kind").map(Json::str) == Some("reject")) {
+    for v in vs
+        .iter()
+        .filter(|v| v.get("kind").map(Json::str) == Some("reject"))
+    {
         let id = v.get("id").unwrap().str();
         let bytes = hex(v.get("bytes").unwrap().str());
         let want = ResultCode(v.get("expect_result").unwrap().usize() as u16);
 
         // N5 is version hopping *after* the handshake, so it only rejects
         // against a connection that has pinned a version.
-        let st = ConnState { pinned_version: Some(1) };
+        let st = ConnState {
+            pinned_version: Some(1),
+        };
         let got = validate_frame(&bytes, st).expect_err(&format!("{id} was accepted"));
         assert_eq!(
-            got, want,
+            got,
+            want,
             "vector {id} ({}): expected result {}, got {}",
-            v.get("title").map(Json::str).unwrap_or(""), want.0, got.0
+            v.get("title").map(Json::str).unwrap_or(""),
+            want.0,
+            got.0
         );
         checked += 1;
     }
@@ -253,17 +299,32 @@ fn rejected_frames_produce_expected_result() {
 #[test]
 fn encoder_never_emits_a_frame_the_validator_rejects() {
     let mut buf = vec![0u8; HEADER_LEN + muvor_uictl::wire::MAX_PAYLOAD];
-    let st = ConnState { pinned_version: Some(1) };
+    let st = ConnState {
+        pinned_version: Some(1),
+    };
     let cases: Vec<Request> = vec![
         Request::Ping,
-        Request::Hello { proto_min: 1, proto_max: 1, client_name: muvor_uictl::CLIENT_NAME },
+        Request::Hello {
+            proto_min: 1,
+            proto_max: 1,
+            client_name: muvor_uictl::CLIENT_NAME,
+        },
         Request::MoveAbs { x: 0, y: 0 },
         Request::MoveAbs { x: 32767, y: 32767 },
         Request::MoveAbs { x: -1, y: 99999 }, // §5A.1: clamped, never refused
         Request::MoveRel { dx: -5, dy: 3 },
-        Request::Scroll { notches_v: -1000, notches_h: 1000 },
-        Request::Button { code: Button::Left, down: true },
-        Request::Button { code: Button::Extra, down: false },
+        Request::Scroll {
+            notches_v: -1000,
+            notches_h: 1000,
+        },
+        Request::Button {
+            code: Button::Left,
+            down: true,
+        },
+        Request::Button {
+            code: Button::Extra,
+            down: false,
+        },
     ];
     for req in &cases {
         let n = req.encode_into(&mut buf, SourceTag::HOTKEY, 7).unwrap();
@@ -274,10 +335,18 @@ fn encoder_never_emits_a_frame_the_validator_rejects() {
     // The batch a hint jump actually sends — one token, not three.
     let items = [
         BatchItem::MoveAbs { x: 100, y: 200 },
-        BatchItem::Button { code: Button::Left, down: true },
-        BatchItem::Button { code: Button::Left, down: false },
+        BatchItem::Button {
+            code: Button::Left,
+            down: true,
+        },
+        BatchItem::Button {
+            code: Button::Left,
+            down: false,
+        },
     ];
-    let n = Request::Batch(&items).encode_into(&mut buf, SourceTag::HOTKEY, 8).unwrap();
+    let n = Request::Batch(&items)
+        .encode_into(&mut buf, SourceTag::HOTKEY, 8)
+        .unwrap();
     validate_frame(&buf[..n], st).expect("hint-jump batch refused");
 }
 
@@ -285,22 +354,37 @@ fn encoder_never_emits_a_frame_the_validator_rejects() {
 /// nothing. Build the broken frames on purpose and watch it reject them.
 #[test]
 fn validator_actually_rejects() {
-    let st = ConnState { pinned_version: Some(1) };
+    let st = ConnState {
+        pinned_version: Some(1),
+    };
     let mut buf = vec![0u8; 128];
-    let n = Request::Button { code: Button::Left, down: true }
-        .encode_into(&mut buf, SourceTag::HOTKEY, 1).unwrap();
+    let n = Request::Button {
+        code: Button::Left,
+        down: true,
+    }
+    .encode_into(&mut buf, SourceTag::HOTKEY, 1)
+    .unwrap();
 
     let mut bad = buf[..n].to_vec();
     bad[HEADER_LEN + 3] = 1; // reserved != 0
-    assert_eq!(validate_frame(&bad, st), Err(ResultCode::ERR_PAYLOAD_INVALID));
+    assert_eq!(
+        validate_frame(&bad, st),
+        Err(ResultCode::ERR_PAYLOAD_INVALID)
+    );
 
     let mut bad = buf[..n].to_vec();
     // BTN_LEFT is 272 = 0x0110, so clobbering the *low* byte with 0x10 is a
     // no-op — which is exactly how this control silently passed once. Clear
     // the high byte to get keycode 16: valid for §5B, never for §5A.
     bad[HEADER_LEN + 1] = 0x00;
-    assert_eq!(u16::from_le_bytes([bad[HEADER_LEN], bad[HEADER_LEN + 1]]), 16);
-    assert_eq!(validate_frame(&bad, st), Err(ResultCode::ERR_PAYLOAD_INVALID));
+    assert_eq!(
+        u16::from_le_bytes([bad[HEADER_LEN], bad[HEADER_LEN + 1]]),
+        16
+    );
+    assert_eq!(
+        validate_frame(&bad, st),
+        Err(ResultCode::ERR_PAYLOAD_INVALID)
+    );
 
     let mut bad = buf[..n].to_vec();
     bad[12..16].copy_from_slice(&(muvor_uictl::wire::MAX_PAYLOAD as u32 + 1).to_le_bytes());
@@ -308,7 +392,10 @@ fn validator_actually_rejects() {
 
     let mut bad = buf[..n].to_vec();
     bad[0..2].copy_from_slice(&9u16.to_le_bytes()); // version hop
-    assert_eq!(validate_frame(&bad, st), Err(ResultCode::ERR_VERSION_UNSUPPORTED));
+    assert_eq!(
+        validate_frame(&bad, st),
+        Err(ResultCode::ERR_VERSION_UNSUPPORTED)
+    );
 }
 
 /// Locally-refused requests: the daemon would refuse these, so muvor never
@@ -320,17 +407,37 @@ fn encoder_refuses_what_the_daemon_would() {
     let mut e = |r: Request| r.encode_into(&mut buf, SourceTag::HOTKEY, 1).unwrap_err();
 
     assert_eq!(e(Request::MoveRel { dx: 0, dy: 0 }), EncodeError::ZeroDelta);
-    assert_eq!(e(Request::Scroll { notches_v: 0, notches_h: 0 }), EncodeError::ZeroDelta);
-    assert_eq!(e(Request::Scroll { notches_v: 1001, notches_h: 0 }), EncodeError::ScrollRange);
+    assert_eq!(
+        e(Request::Scroll {
+            notches_v: 0,
+            notches_h: 0
+        }),
+        EncodeError::ZeroDelta
+    );
+    assert_eq!(
+        e(Request::Scroll {
+            notches_v: 1001,
+            notches_h: 0
+        }),
+        EncodeError::ScrollRange
+    );
     assert_eq!(e(Request::Batch(&[])), EncodeError::BatchSize);
     let too_many = [BatchItem::MoveRel { dx: 1, dy: 1 }; 17];
     assert_eq!(e(Request::Batch(&too_many)), EncodeError::BatchSize);
     assert_eq!(
-        e(Request::Hello { proto_min: 1, proto_max: 1, client_name: "" }),
+        e(Request::Hello {
+            proto_min: 1,
+            proto_max: 1,
+            client_name: ""
+        }),
         EncodeError::BadClientName
     );
     assert_eq!(
-        e(Request::Hello { proto_min: 1, proto_max: 1, client_name: "has space" }),
+        e(Request::Hello {
+            proto_min: 1,
+            proto_max: 1,
+            client_name: "has space"
+        }),
         EncodeError::BadClientName
     );
 }
@@ -340,6 +447,9 @@ fn vectors_we_do_not_encode_are_declared() {
     let vs = load();
     for (id, why) in NOT_ENCODED {
         let v = by_id(&vs, id);
-        eprintln!("skipped {id} ({}): {why}", v.get("title").map(Json::str).unwrap_or(""));
+        eprintln!(
+            "skipped {id} ({}): {why}",
+            v.get("title").map(Json::str).unwrap_or("")
+        );
     }
 }

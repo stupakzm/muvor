@@ -122,7 +122,11 @@ impl AppTree {
             Node {
                 parent: item.parent.path_as_str().to_owned(),
                 role: item.role,
-                name: if item.name.is_empty() { item.short_name.clone() } else { item.name.clone() },
+                name: if item.name.is_empty() {
+                    item.short_name.clone()
+                } else {
+                    item.name.clone()
+                },
                 states: item.states,
                 has_component: item.ifaces.contains(Interface::Component),
             },
@@ -138,7 +142,9 @@ impl AppTree {
     /// mirror is missing a subtree, and guessing at it would be worse than
     /// leaving the gap visible.
     pub fn set_state(&mut self, path: &str, state: State, on: bool) -> bool {
-        let Some(node) = self.nodes.get_mut(path) else { return false };
+        let Some(node) = self.nodes.get_mut(path) else {
+            return false;
+        };
         if on {
             node.states.insert(state);
         } else {
@@ -286,7 +292,8 @@ impl Mirror {
     }
 
     pub fn note_app_for_title(&mut self, title: &str, bus_name: &str) {
-        self.app_for_title.insert(title.to_owned(), bus_name.to_owned());
+        self.app_for_title
+            .insert(title.to_owned(), bus_name.to_owned());
     }
 
     /// Forget a memo that did not pay off — the window closed, the title
@@ -344,7 +351,11 @@ impl Mirror {
             })
             .collect();
         apps.sort_by_key(|a| a.age);
-        MirrorStats { seen: self.seen, apps, quiet: self.last_event.map(|t| t.elapsed()) }
+        MirrorStats {
+            seen: self.seen,
+            apps,
+            quiet: self.last_event.map(|t| t.elapsed()),
+        }
     }
 }
 
@@ -378,7 +389,9 @@ mod tests {
             parent: parent.to_owned(),
             role,
             name: String::new(),
-            states: [State::Visible, State::Showing, State::Sensitive].into_iter().collect(),
+            states: [State::Visible, State::Showing, State::Sensitive]
+                .into_iter()
+                .collect(),
             has_component: true,
         }
     }
@@ -406,7 +419,11 @@ mod tests {
     #[test]
     fn another_windows_button_is_not() {
         let t = tree();
-        assert!(t.candidates("/frame").iter().all(|(p, _)| *p != "/other-button"));
+        assert!(
+            t.candidates("/frame")
+                .iter()
+                .all(|(p, _)| *p != "/other-button")
+        );
         assert_eq!(t.candidates("/other-window").len(), 1);
     }
 
@@ -424,7 +441,10 @@ mod tests {
         let mut t = tree();
         assert_eq!(t.candidates("/frame").len(), 1);
         assert!(t.set_state("/button", State::Sensitive, false));
-        assert!(t.candidates("/frame").is_empty(), "a greyed-out button is not a target");
+        assert!(
+            t.candidates("/frame").is_empty(),
+            "a greyed-out button is not a target"
+        );
         assert!(t.set_state("/button", State::Sensitive, true));
         assert_eq!(t.candidates("/frame").len(), 1);
     }

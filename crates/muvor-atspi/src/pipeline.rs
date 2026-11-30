@@ -9,7 +9,7 @@
 //! pulling in `futures-util` for one combinator is the kind of dependency
 //! `muvor-uictl` exists to avoid. This is that combinator, in thirty lines.
 
-use std::future::{poll_fn, Future};
+use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::task::Poll;
 
@@ -57,7 +57,11 @@ async fn join_chunk<F: Future>(futures: Vec<F>) -> Vec<F::Output> {
                 }
             }
         }
-        if finished == n { Poll::Ready(()) } else { Poll::Pending }
+        if finished == n {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
     })
     .await;
 

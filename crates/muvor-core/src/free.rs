@@ -99,7 +99,12 @@ impl Default for Params {
     /// full width in about fourteen presses, which is under half a second
     /// at GNOME's repeat rate.
     fn default() -> Self {
-        Self { base: 8, growth: 1.5, cap: 256, reset_after: Duration::from_millis(300) }
+        Self {
+            base: 8,
+            growth: 1.5,
+            cap: 256,
+            reset_after: Duration::from_millis(300),
+        }
     }
 }
 
@@ -117,7 +122,12 @@ impl Free {
     /// clamped rather than trusted: the compositor's idea of where the
     /// pointer is can predate a monitor being unplugged.
     pub fn new(pos: (i32, i32), bounds: Rect, params: Params) -> Self {
-        let mut f = Self { pos, bounds, params, run: None };
+        let mut f = Self {
+            pos,
+            bounds,
+            params,
+            run: None,
+        };
         f.pos = f.clamp(pos);
         f
     }
@@ -249,7 +259,11 @@ mod tests {
         let mut last = 0;
         for _ in 0..40 {
             let x = f.nudge(Dir::Right, QUICK).0;
-            assert!(x - last <= Params::default().cap, "step {} exceeded the cap", x - last);
+            assert!(
+                x - last <= Params::default().cap,
+                "step {} exceeded the cap",
+                x - last
+            );
             last = x;
         }
     }
@@ -267,7 +281,11 @@ mod tests {
             f.nudge(Dir::Right, QUICK);
             f.nudge(Dir::Down, QUICK);
         }
-        assert_eq!(f.pos(), (1919, 1079), "the far edge is inside the screen, not one past it");
+        assert_eq!(
+            f.pos(),
+            (1919, 1079),
+            "the far edge is inside the screen, not one past it"
+        );
     }
 
     #[test]
@@ -288,7 +306,10 @@ mod tests {
             f.nudge(Dir::Right, QUICK);
             n += 1;
         }
-        assert!((10..=18).contains(&n), "expected roughly fourteen presses, took {n}");
+        assert!(
+            (10..=18).contains(&n),
+            "expected roughly fourteen presses, took {n}"
+        );
     }
 
     #[test]
@@ -298,7 +319,11 @@ mod tests {
             let predicted = f.next_step(Dir::Right, QUICK);
             let before = f.pos().0;
             let after = f.nudge(Dir::Right, QUICK).0;
-            assert_eq!(after - before, predicted, "next_step must not lie about the next step");
+            assert_eq!(
+                after - before,
+                predicted,
+                "next_step must not lie about the next step"
+            );
         }
     }
 }

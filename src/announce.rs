@@ -45,9 +45,15 @@ pub struct Announce {
 impl Announce {
     /// Read the flag, set it if it is false, and remember what it was.
     pub fn claim() -> Fallible<Self> {
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
         let conn = rt.block_on(zbus::Connection::session())?;
-        let me = Self { rt, conn, owed: Mutex::new(None) };
+        let me = Self {
+            rt,
+            conn,
+            owed: Mutex::new(None),
+        };
         let was = me.read()?;
         if !was {
             me.write(true)?;
@@ -71,7 +77,9 @@ impl Announce {
     }
 
     fn proxy(&self) -> Fallible<zbus::Proxy<'_>> {
-        Ok(self.rt.block_on(zbus::Proxy::new(&self.conn, DEST, PATH, IFACE))?)
+        Ok(self
+            .rt
+            .block_on(zbus::Proxy::new(&self.conn, DEST, PATH, IFACE))?)
     }
 
     fn read(&self) -> Fallible<bool> {
@@ -104,14 +112,18 @@ pub fn on_signal(announce: std::sync::Arc<Announce>) {
     std::thread::Builder::new()
         .name("muvor-signals".into())
         .spawn(move || {
-            let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
                 return;
             };
             rt.block_on(async {
-                use tokio::signal::unix::{signal, SignalKind};
-                let (Ok(mut term), Ok(mut int)) =
-                    (signal(SignalKind::terminate()), signal(SignalKind::interrupt()))
-                else {
+                use tokio::signal::unix::{SignalKind, signal};
+                let (Ok(mut term), Ok(mut int)) = (
+                    signal(SignalKind::terminate()),
+                    signal(SignalKind::interrupt()),
+                ) else {
                     return;
                 };
                 // `futures_lite::race` rather than `tokio::select!`, which
@@ -142,7 +154,9 @@ pub fn on_signal(announce: std::sync::Arc<Announce>) {
 /// turned a session-wide switch on while "checking" would be the sort of
 /// thing this file exists to avoid doing to other people's settings.
 pub fn is_enabled() -> Fallible<bool> {
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
     let conn = rt.block_on(zbus::Connection::session())?;
     let proxy = rt.block_on(zbus::Proxy::new(&conn, DEST, PATH, IFACE))?;
     Ok(rt.block_on(proxy.get_property::<bool>(PROP))?)

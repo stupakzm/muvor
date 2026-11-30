@@ -9,7 +9,7 @@
 //! connection and exactly one in-flight request; a work-stealing scheduler
 //! would add threads to a workload that is entirely waiting on a socket.
 
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -19,12 +19,12 @@ use atspi::events::window::{ActivateEvent, DeactivateEvent};
 use atspi::events::{CacheEvents, Event, ObjectEvents, WindowEvents};
 use atspi::proxy::accessible::{AccessibleProxy, ObjectRefExt};
 use atspi::proxy::component::ComponentProxy;
-use atspi::{zbus, AccessibilityConnection, CoordType, ObjectRefOwned, Role, State};
+use atspi::{AccessibilityConnection, CoordType, ObjectRefOwned, Role, State, zbus};
 use futures_lite::StreamExt;
 
+use crate::Error;
 use crate::mirror::Mirror;
 use crate::target::{FocusSource, Frame, WindowRect};
-use crate::Error;
 
 /// The focused window, shared between the draining task and the served
 /// requests. A `std::sync::Mutex` on purpose: it is never held across an
@@ -51,9 +51,16 @@ pub(crate) enum Request {
     NamedFrame(String),
     /// The window the compositor says is focused, identified by the pid and
     /// title its `FocusedWindow` reported. The product path (§4.3a).
-    CompositorFrame { title: String, pid: u32, size: (i32, i32) },
+    CompositorFrame {
+        title: String,
+        pid: u32,
+        size: (i32, i32),
+    },
     /// Re-check one target immediately before it is clicked (§4.5).
-    Verify { frame: Box<Frame>, claim: Box<crate::verify::Claim> },
+    Verify {
+        frame: Box<Frame>,
+        claim: Box<crate::verify::Claim>,
+    },
     /// Warm the mirror for one window, off the hotkey path (§4.2-iii).
     Warm(Box<Frame>),
     /// What the mirror currently holds.
@@ -136,7 +143,10 @@ pub(crate) fn spawn() -> Result<(Sender, thread::JoinHandle<()>), Error> {
     let handle = thread::Builder::new()
         .name("muvor-atspi".into())
         .spawn(move || {
-            let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+            let rt = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
                 Ok(rt) => rt,
                 Err(e) => {
                     let _ = ready_tx.send(Err(Error::Bus(format!("tokio runtime: {e}"))));
@@ -180,7 +190,10 @@ pub(crate) fn spawn() -> Result<(Sender, thread::JoinHandle<()>), Error> {
                 while let Some(job) = rx.recv().await {
                     let t0 = Instant::now();
                     let payload = serve(&conn, &focus, &mirror, job.request).await;
-                    let _ = job.reply.send(Reply { payload, elapsed: t0.elapsed() });
+                    let _ = job.reply.send(Reply {
+                        payload,
+                        elapsed: t0.elapsed(),
+                    });
                 }
             });
         })
@@ -274,7 +287,12 @@ async fn drain_events(
                 }
             }
             Ok(Event::Cache(CacheEvents::Add(e))) => {
-                let bus = e.node_added.object.name_as_str().unwrap_or_default().to_owned();
+                let bus = e
+                    .node_added
+                    .object
+                    .name_as_str()
+                    .unwrap_or_default()
+                    .to_owned();
                 let mut m = mirror.lock().expect("mirror mutex");
                 if let Some(tree) = m.app_mut(&bus) {
                     tree.insert_item(&e.node_added);
@@ -319,7 +337,9 @@ async fn serve(
         }
         Request::NamedFrame(q) => named_frame(conn, &q).await.map(Payload::Frame),
         Request::CompositorFrame { title, pid, size } => {
-            compositor_frame(conn, mirror, &title, pid, size).await.map(Payload::Frame)
+            compositor_frame(conn, mirror, &title, pid, size)
+                .await
+                .map(Payload::Frame)
         }
         Request::Verify { frame, claim } => crate::verify::verify(conn, &frame, &claim)
             .await
@@ -335,21 +355,26 @@ async fn serve(
             });
             Ok(Payload::Nodes(nodes))
         }
-        Request::MirrorStats => {
-            Ok(Payload::Mirror(mirror.lock().expect("mirror mutex").stats()))
-        }
-        Request::Warm(frame) => {
-            crate::probe::warm(conn, mirror, &frame.bus_name, &frame.path).await.map(Payload::Warmed)
-        }
-        Request::Targets { frame, force, metadata } => {
-            crate::probe::scan(conn, mirror, &frame, force, metadata)
-                .await
-                .map(|s| Payload::Scan(Box::new(s)))
-        }
+        Request::MirrorStats => Ok(Payload::Mirror(
+            mirror.lock().expect("mirror mutex").stats(),
+        )),
+        Request::Warm(frame) => crate::probe::warm(conn, mirror, &frame.bus_name, &frame.path)
+            .await
+            .map(Payload::Warmed),
+        Request::Targets {
+            frame,
+            force,
+            metadata,
+        } => crate::probe::scan(conn, mirror, &frame, force, metadata)
+            .await
+            .map(|s| Payload::Scan(Box::new(s))),
     }
 }
 
-pub(crate) async fn call<T>(what: &'static str, fut: impl Future<Output = zbus::Result<T>>) -> Result<T, Error> {
+pub(crate) async fn call<T>(
+    what: &'static str,
+    fut: impl Future<Output = zbus::Result<T>>,
+) -> Result<T, Error> {
     match tokio::time::timeout(CALL_TIMEOUT, fut).await {
         Ok(Ok(v)) => Ok(v),
         Ok(Err(e)) => Err(Error::Bus(format!("{what}: {e}"))),
@@ -443,7 +468,11 @@ async fn compositor_frame(
     // avoidable cost in this function (M5s-d).
     let hopeless = pid != 0 && mirror.lock().expect("mirror mutex").pid_owns_nothing(pid);
 
-    let remembered = if hopeless { None } else { mirror.lock().expect("mirror mutex").app_for_pid(pid) };
+    let remembered = if hopeless {
+        None
+    } else {
+        mirror.lock().expect("mirror mutex").app_for_pid(pid)
+    };
     let mut known: Option<String> = None;
     let ordered: Vec<&ObjectRefOwned> = match remembered {
         Some(ref name) if pid != 0 && app_pid(&fdo, name).await == Some(pid) => {
@@ -452,7 +481,10 @@ async fn compositor_frame(
             known = Some(name.clone());
             apps.iter()
                 .filter(|a| a.name_as_str() == Some(name.as_str()))
-                .chain(apps.iter().filter(|a| a.name_as_str() != Some(name.as_str())))
+                .chain(
+                    apps.iter()
+                        .filter(|a| a.name_as_str() != Some(name.as_str())),
+                )
                 .collect()
         }
         Some(_) => {
@@ -470,26 +502,41 @@ async fn compositor_frame(
     // rounding error when there are fourteen of them and a 50 ms budget
     // (§5.2) to fit the whole path into.
     for app in if hopeless { Vec::new() } else { ordered } {
-        let Some(bus_name) = app.name_as_str() else { continue };
+        let Some(bus_name) = app.name_as_str() else {
+            continue;
+        };
         if known.as_deref() != Some(bus_name)
             && (pid == 0 || app_pid(&fdo, bus_name).await != Some(pid))
         {
             continue;
         }
-        mirror.lock().expect("mirror mutex").note_app_for_pid(pid, bus_name);
-        let Ok(proxy) = app.as_accessible_proxy(dbus).await else { continue };
-        let Ok(windows) = call("app children", proxy.get_children()).await else { continue };
+        mirror
+            .lock()
+            .expect("mirror mutex")
+            .note_app_for_pid(pid, bus_name);
+        let Ok(proxy) = app.as_accessible_proxy(dbus).await else {
+            continue;
+        };
+        let Ok(windows) = call("app children", proxy.get_children()).await else {
+            continue;
+        };
         let app_name = call("app name", proxy.name()).await.unwrap_or_default();
 
         // One window: the pid has already decided it. An application with a
         // single toplevel cannot be ambiguous whatever it calls itself.
         let chosen = if windows.len() == 1 {
-            windows.first().map(|w| (w.clone(), FocusSource::Compositor))
+            windows
+                .first()
+                .map(|w| (w.clone(), FocusSource::Compositor))
         } else {
             pick(conn, &windows, title, size).await
         };
-        let Some((win, source)) = chosen else { continue };
-        let Ok(wproxy) = win.as_accessible_proxy(dbus).await else { continue };
+        let Some((win, source)) = chosen else {
+            continue;
+        };
+        let Ok(wproxy) = win.as_accessible_proxy(dbus).await else {
+            continue;
+        };
         let mut frame = describe(conn, &win, &wproxy, source).await?;
 
         // **A pid match is evidence, not proof** — measured 2026-08-19.
@@ -534,7 +581,10 @@ async fn compositor_frame(
     // focused. Measured: it named gnome-shell as the focused window of a
     // pid that had exited. Nothing is the right answer here.
     if !hopeless && pid != 0 {
-        mirror.lock().expect("mirror mutex").note_pid_owns_nothing(pid);
+        mirror
+            .lock()
+            .expect("mirror mutex")
+            .note_pid_owns_nothing(pid);
     }
 
     if title.is_empty() {
@@ -570,7 +620,10 @@ async fn compositor_frame(
 
     let found = scan(conn, Some(&key)).await?;
     if let Some(frame) = &found {
-        mirror.lock().expect("mirror mutex").note_app_for_title(&key, &frame.bus_name);
+        mirror
+            .lock()
+            .expect("mirror mutex")
+            .note_app_for_title(&key, &frame.bus_name);
     }
     Ok(found)
 }
@@ -595,12 +648,18 @@ async fn scan_app(
     let Some(app) = apps.iter().find(|a| a.name_as_str() == Some(bus_name)) else {
         return Ok(None);
     };
-    let Ok(proxy) = app.as_accessible_proxy(dbus).await else { return Ok(None) };
-    let Ok(windows) = call("app children", proxy.get_children()).await else { return Ok(None) };
+    let Ok(proxy) = app.as_accessible_proxy(dbus).await else {
+        return Ok(None);
+    };
+    let Ok(windows) = call("app children", proxy.get_children()).await else {
+        return Ok(None);
+    };
     let app_name = call("app name", proxy.name()).await.unwrap_or_default();
 
     for win in windows {
-        let Ok(wproxy) = win.as_accessible_proxy(dbus).await else { continue };
+        let Ok(wproxy) = win.as_accessible_proxy(dbus).await else {
+            continue;
+        };
         let title = call("window name", wproxy.name()).await.unwrap_or_default();
         if !app_name.to_lowercase().contains(query) && !title.to_lowercase().contains(query) {
             continue;
@@ -641,8 +700,13 @@ async fn pick(
     let mut best: Option<(u32, ObjectRefOwned)> = None;
 
     for win in windows {
-        let Ok(wproxy) = win.as_accessible_proxy(dbus).await else { continue };
-        let name = call("window name", wproxy.name()).await.unwrap_or_default().to_lowercase();
+        let Ok(wproxy) = win.as_accessible_proxy(dbus).await else {
+            continue;
+        };
+        let name = call("window name", wproxy.name())
+            .await
+            .unwrap_or_default()
+            .to_lowercase();
         let mut score = 0;
         if !wanted.is_empty() && !name.is_empty() {
             if name == wanted {
@@ -680,17 +744,16 @@ async fn app_pid(fdo: &zbus::fdo::DBusProxy<'_>, bus_name: &str) -> Option<u32> 
     // `fdo` has an error type of its own; the timeout wrapper takes zbus's,
     // and the conversion is the only reason this is not a one-liner.
     let ask = async {
-        fdo.get_connection_unix_process_id(name).await.map_err(zbus::Error::from)
+        fdo.get_connection_unix_process_id(name)
+            .await
+            .map_err(zbus::Error::from)
     };
     call("connection pid", ask).await.ok()
 }
 
 /// Walk every application's toplevels, looking either for `STATE_ACTIVE` or
 /// for a name match.
-async fn scan(
-    conn: &AccessibilityConnection,
-    query: Option<&str>,
-) -> Result<Option<Frame>, Error> {
+async fn scan(conn: &AccessibilityConnection, query: Option<&str>) -> Result<Option<Frame>, Error> {
     let dbus = conn.connection();
     let root = conn
         .root_accessible_on_registry()
@@ -702,12 +765,18 @@ async fn scan(
         // One dead application must not take the desktop with it: a failing
         // or slow app is skipped, not propagated. This is also why the
         // per-call timeout exists.
-        let Ok(proxy) = app.as_accessible_proxy(dbus).await else { continue };
-        let Ok(windows) = call("app children", proxy.get_children()).await else { continue };
+        let Ok(proxy) = app.as_accessible_proxy(dbus).await else {
+            continue;
+        };
+        let Ok(windows) = call("app children", proxy.get_children()).await else {
+            continue;
+        };
         let app_name = call("app name", proxy.name()).await.unwrap_or_default();
 
         for win in windows {
-            let Ok(wproxy) = win.as_accessible_proxy(dbus).await else { continue };
+            let Ok(wproxy) = win.as_accessible_proxy(dbus).await else {
+                continue;
+            };
             let title = call("window name", wproxy.name()).await.unwrap_or_default();
             let source = match query {
                 // Named lookup: no state bit is consulted, deliberately. The
@@ -751,12 +820,16 @@ async fn describe(
     let title = call("window name", proxy.name()).await.unwrap_or_default();
     let app = match call("window application", proxy.get_application()).await {
         Ok(a) => match a.as_accessible_proxy(dbus).await {
-            Ok(ap) => call("application name", ap.name()).await.unwrap_or_default(),
+            Ok(ap) => call("application name", ap.name())
+                .await
+                .unwrap_or_default(),
             Err(_) => String::new(),
         },
         Err(_) => String::new(),
     };
-    let role = call("window role", proxy.get_role()).await.unwrap_or(Role::Invalid);
+    let role = call("window role", proxy.get_role())
+        .await
+        .unwrap_or(Role::Invalid);
     let bounds = extents(dbus, proxy).await?;
     Ok(Frame {
         focus,

@@ -125,7 +125,17 @@ impl Placement {
 /// this target", which only the caller can know: these bounds are
 /// window-relative (D13) and the screen edge is not.
 pub fn place(x: i32, y: i32, w: i32, h: i32, room_on_left: bool) -> Placement {
-    on_side(x, y, w, h, if room_on_left { Side::Left } else { Side::Right })
+    on_side(
+        x,
+        y,
+        w,
+        h,
+        if room_on_left {
+            Side::Left
+        } else {
+            Side::Right
+        },
+    )
 }
 
 /// How far out from the click point a badge is placed.
@@ -191,7 +201,13 @@ fn on_ring(x: i32, y: i32, w: i32, h: i32, side: Side, ring: Ring) -> Placement 
         Side::Above => (cx - BADGE_W / 2, cy - gap_y - BADGE_H),
         Side::Below => (cx - BADGE_W / 2, cy + gap_y),
     };
-    Placement { badge_x, badge_y, click_x: cx, click_y: cy, side }
+    Placement {
+        badge_x,
+        badge_y,
+        click_x: cx,
+        click_y: cy,
+        side,
+    }
 }
 
 /// Do two badges overlap?
@@ -261,8 +277,7 @@ mod tests {
     /// badges side by side.
     #[test]
     fn a_packed_toolbar_never_draws_two_badges_in_one_place() {
-        let row: Vec<(i32, i32, i32, i32)> =
-            (0..6).map(|i| (900 + i * 35, 0, 34, 34)).collect();
+        let row: Vec<(i32, i32, i32, i32)> = (0..6).map(|i| (900 + i * 35, 0, 34, 34)).collect();
         let placed = place_all(&row, (1920, 1080));
 
         assert_eq!(placed.len(), 6);
@@ -277,11 +292,18 @@ mod tests {
     /// side the badge was pushed to.
     #[test]
     fn moving_the_badge_never_moves_the_click_outside_its_target() {
-        let row: Vec<(i32, i32, i32, i32)> =
-            (0..8).map(|i| (100 + i * 36, 300, 34, 34)).collect();
+        let row: Vec<(i32, i32, i32, i32)> = (0..8).map(|i| (100 + i * 36, 300, 34, 34)).collect();
         for (p, &(x, y, w, h)) in place_all(&row, (1920, 1080)).iter().zip(&row) {
-            assert!(p.click_x >= x && p.click_x <= x + w, "{:?} escaped in x", p.side);
-            assert!(p.click_y >= y && p.click_y <= y + h, "{:?} escaped in y", p.side);
+            assert!(
+                p.click_x >= x && p.click_x <= x + w,
+                "{:?} escaped in x",
+                p.side
+            );
+            assert!(
+                p.click_y >= y && p.click_y <= y + h,
+                "{:?} escaped in y",
+                p.side
+            );
         }
     }
 
@@ -289,9 +311,17 @@ mod tests {
     fn a_badge_is_never_drawn_off_the_screen() {
         // Targets in all four corners, where two of the four sides are
         // unavailable each time.
-        let corners = [(0, 0, 30, 30), (1890, 0, 30, 30), (0, 1050, 30, 30), (1890, 1050, 30, 30)];
+        let corners = [
+            (0, 0, 30, 30),
+            (1890, 0, 30, 30),
+            (0, 1050, 30, 30),
+            (1890, 1050, 30, 30),
+        ];
         for p in place_all(&corners, (1920, 1080)) {
-            assert!(p.badge_x >= 0 && p.badge_y >= 0, "{p:?} is off the top-left");
+            assert!(
+                p.badge_x >= 0 && p.badge_y >= 0,
+                "{p:?} is off the top-left"
+            );
             assert!(p.badge_x + BADGE_W <= 1920, "{p:?} is off the right");
             assert!(p.badge_y + BADGE_H <= 1080, "{p:?} is off the bottom");
         }
@@ -301,8 +331,9 @@ mod tests {
     /// equally good arrangements.
     #[test]
     fn placement_is_deterministic() {
-        let set: Vec<(i32, i32, i32, i32)> =
-            (0..12).map(|i| (200 + i * 30, 40 + (i % 3) * 20, 34, 34)).collect();
+        let set: Vec<(i32, i32, i32, i32)> = (0..12)
+            .map(|i| (200 + i * 30, 40 + (i % 3) * 20, 34, 34))
+            .collect();
         assert_eq!(place_all(&set, (1920, 1080)), place_all(&set, (1920, 1080)));
     }
 
@@ -347,10 +378,18 @@ mod tests {
         // Narrower than twice the inset, so the inset is clamped to w/2 and
         // the badge cannot swallow the target whole.
         let p = place(50, 50, 6, 20, true);
-        assert!(p.click_x > 50 && p.click_x < 56, "{} is outside 50..56", p.click_x);
+        assert!(
+            p.click_x > 50 && p.click_x < 56,
+            "{} is outside 50..56",
+            p.click_x
+        );
         assert_eq!(p.badge_x + BADGE_W, 53, "the badge stops at the middle");
         let q = place(50, 50, 6, 20, false);
-        assert!(q.click_x > 50 && q.click_x < 56, "{} is outside 50..56", q.click_x);
+        assert!(
+            q.click_x > 50 && q.click_x < 56,
+            "{} is outside 50..56",
+            q.click_x
+        );
         assert_eq!(q.badge_x, 53, "the badge starts at the middle");
     }
 
@@ -365,8 +404,12 @@ mod tests {
     /// How far the dot is from the nearest edge of its own badge. Zero when
     /// the dot is inside the badge.
     fn gap_to_dot(p: &Placement) -> i32 {
-        let dx = (p.badge_x - p.click_x).max(p.click_x - (p.badge_x + BADGE_W)).max(0);
-        let dy = (p.badge_y - p.click_y).max(p.click_y - (p.badge_y + BADGE_H)).max(0);
+        let dx = (p.badge_x - p.click_x)
+            .max(p.click_x - (p.badge_x + BADGE_W))
+            .max(0);
+        let dy = (p.badge_y - p.click_y)
+            .max(p.click_y - (p.badge_y + BADGE_H))
+            .max(0);
         dx.max(dy)
     }
 
@@ -383,8 +426,16 @@ mod tests {
         let placed = place_all(&[(1, 81, 1917, 997)], (1920, 1080));
         let p = placed[0];
 
-        assert_eq!(p.click(), (959, 579), "the click did not move — it never does");
-        assert!(gap_to_dot(&p) <= GAP_MAX, "{p:?} is {} px from its dot", gap_to_dot(&p));
+        assert_eq!(
+            p.click(),
+            (959, 579),
+            "the click did not move — it never does"
+        );
+        assert!(
+            gap_to_dot(&p) <= GAP_MAX,
+            "{p:?} is {} px from its dot",
+            gap_to_dot(&p)
+        );
 
         // And specifically: beside it, not above it. Hugging puts left back
         // on screen, so the badge takes the side the eye reads first.
@@ -401,7 +452,11 @@ mod tests {
             for h in [6, 22, 34, 46, 300, 997] {
                 let placed = place_all(&[(4, 4, w, h)], (1920, 1080));
                 let g = gap_to_dot(&placed[0]);
-                assert!(g <= GAP_MAX, "{w}x{h}: badge sits {g} px from its dot ({:?})", placed[0]);
+                assert!(
+                    g <= GAP_MAX,
+                    "{w}x{h}: badge sits {g} px from its dot ({:?})",
+                    placed[0]
+                );
             }
         }
     }
@@ -432,12 +487,17 @@ mod tests {
     /// nowhere left to go and would be drawn on top of another.
     #[test]
     fn targets_that_share_a_centre_still_get_badges_of_their_own() {
-        let nested: Vec<(i32, i32, i32, i32)> =
-            (1..=5).map(|k| (300 - k * 50, 300 - k * 50, k * 100, k * 100)).collect();
+        let nested: Vec<(i32, i32, i32, i32)> = (1..=5)
+            .map(|k| (300 - k * 50, 300 - k * 50, k * 100, k * 100))
+            .collect();
         let placed = place_all(&nested, (1920, 1080));
 
         for p in &placed {
-            assert_eq!(p.click(), (300, 300), "every one of them clicks the same point");
+            assert_eq!(
+                p.click(),
+                (300, 300),
+                "every one of them clicks the same point"
+            );
         }
         for (i, a) in placed.iter().enumerate() {
             for (j, b) in placed.iter().enumerate() {
@@ -452,10 +512,17 @@ mod tests {
         assert_eq!(placed[0].side, Side::Left);
         assert_eq!(placed[1].side, Side::Right);
         for (i, p) in placed.iter().take(2).enumerate() {
-            assert!(gap_to_dot(p) <= GAP_MAX, "badge {i} was pushed out unnecessarily");
+            assert!(
+                gap_to_dot(p) <= GAP_MAX,
+                "badge {i} was pushed out unnecessarily"
+            );
         }
         for (i, p) in placed.iter().skip(2).enumerate() {
-            assert!(gap_to_dot(p) > GAP_MAX, "badge {} did not need the outer ring", i + 2);
+            assert!(
+                gap_to_dot(p) > GAP_MAX,
+                "badge {} did not need the outer ring",
+                i + 2
+            );
         }
     }
 

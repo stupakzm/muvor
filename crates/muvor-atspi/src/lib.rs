@@ -70,7 +70,10 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Bus(m) => write!(f, "at-spi: {m}"),
-            Self::Timeout(what) => write!(f, "at-spi: '{what}' timed out; the application is not answering"),
+            Self::Timeout(what) => write!(
+                f,
+                "at-spi: '{what}' timed out; the application is not answering"
+            ),
             Self::Disconnected => write!(f, "at-spi: detection thread is gone"),
             Self::Stalled(what) => write!(
                 f,
@@ -112,7 +115,10 @@ pub struct Detector {
 impl Detector {
     pub fn connect() -> Result<Self, Error> {
         let (tx, thread) = bus::spawn()?;
-        Ok(Self { tx, thread: Some(thread) })
+        Ok(Self {
+            tx,
+            thread: Some(thread),
+        })
     }
 
     /// The active window.
@@ -164,8 +170,11 @@ impl Detector {
         pid: u32,
         size: (i32, i32),
     ) -> Result<Timed<Option<Frame>>, Error> {
-        let request =
-            bus::Request::CompositorFrame { title: title.to_owned(), pid, size };
+        let request = bus::Request::CompositorFrame {
+            title: title.to_owned(),
+            pid,
+            size,
+        };
         match self.request(request)? {
             (bus::Payload::Frame(f), elapsed) => Ok(Timed { value: f, elapsed }),
             _ => Err(Error::Bus("wrong reply for CompositorFrame".into())),
@@ -218,7 +227,10 @@ impl Detector {
         bus_name: &str,
         limit: usize,
     ) -> Result<Vec<(String, String, Role, String)>, Error> {
-        let request = bus::Request::MirrorNodes { bus_name: bus_name.to_owned(), limit };
+        let request = bus::Request::MirrorNodes {
+            bus_name: bus_name.to_owned(),
+            limit,
+        };
         match self.request(request)? {
             (bus::Payload::Nodes(n), _) => Ok(n),
             _ => Err(Error::Bus("wrong reply for MirrorNodes".into())),
@@ -238,8 +250,11 @@ impl Detector {
         force: Option<Provenance>,
         metadata: bool,
     ) -> Result<Timed<Scan>, Error> {
-        let request =
-            bus::Request::Targets { frame: Box::new(frame.clone()), force, metadata };
+        let request = bus::Request::Targets {
+            frame: Box::new(frame.clone()),
+            force,
+            metadata,
+        };
         match self.request(request)? {
             (bus::Payload::Scan(s), elapsed) => Ok(Timed { value: *s, elapsed }),
             _ => Err(Error::Bus("wrong reply for Targets".into())),
@@ -250,7 +265,10 @@ impl Detector {
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         let name = request.name();
         self.tx
-            .send(bus::Job { request, reply: reply_tx })
+            .send(bus::Job {
+                request,
+                reply: reply_tx,
+            })
             .map_err(|_| Error::Disconnected)?;
         // Bounded, because the unbounded version is a hang. A thread that
         // has *died* drops its sender and `recv` returns immediately; a

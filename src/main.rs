@@ -12,7 +12,7 @@ mod shell;
 
 use muvor_atspi::{Claim, Provenance};
 use muvor_core::Rect;
-use muvor_core::{place, Alphabet, Labels, Placement, Point, Progress, BADGE_W};
+use muvor_core::{Alphabet, BADGE_W, Labels, Placement, Point, Progress, place};
 use muvor_uictl::{Button, Client, Error};
 
 const USAGE: &str = "\
@@ -245,13 +245,18 @@ fn check() -> Result<(), Box<dyn std::error::Error>> {
     let mut c = Client::connect()?;
     let h = *c.hello();
     println!("  connected     proto v{}", h.proto_selected);
-    println!("  abs_range_max {}  (device units; muvor converts, §5A.1)", h.abs_range_max);
+    println!(
+        "  abs_range_max {}  (device units; muvor converts, §5A.1)",
+        h.abs_range_max
+    );
     println!("  device_caps   0x{:04x}", h.device_caps);
-    println!("  opcodes       MOVE_ABS={} BUTTON={} BATCH={} SCROLL={}",
+    println!(
+        "  opcodes       MOVE_ABS={} BUTTON={} BATCH={} SCROLL={}",
         h.supports(muvor_uictl::Op::MoveAbs),
         h.supports(muvor_uictl::Op::Button),
         h.supports(muvor_uictl::Op::Batch),
-        h.supports(muvor_uictl::Op::Scroll));
+        h.supports(muvor_uictl::Op::Scroll)
+    );
 
     // The rate class is not reported by HELLO, so infer it the only way a
     // client can: spend more than the untrusted budget and see if it holds.
@@ -265,21 +270,31 @@ fn check() -> Result<(), Box<dyn std::error::Error>> {
     let mut sent = 0;
     let t0 = std::time::Instant::now();
     let verdict = loop {
-        if sent >= 12 { break Ok(()); }
+        if sent >= 12 {
+            break Ok(());
+        }
         let dx = if sent % 2 == 0 { 1 } else { -1 };
         match c.move_rel(dx, 0) {
             Ok(()) => sent += 1,
             Err(e) => break Err(e),
         }
-        if t0.elapsed() > std::time::Duration::from_millis(900) { break Ok(()); }
+        if t0.elapsed() > std::time::Duration::from_millis(900) {
+            break Ok(());
+        }
     };
     if sent % 2 != 0 {
         c.move_rel(-1, 0).ok(); // leave the pointer exactly where it was found
     }
     match verdict {
-        Ok(()) => println!("  rate          {sent} requests in {:?}, no refusal", t0.elapsed()),
+        Ok(()) => println!(
+            "  rate          {sent} requests in {:?}, no refusal",
+            t0.elapsed()
+        ),
         Err(Error::Refused { result, .. }) => {
-            println!("  rate          REFUSED after {sent} requests (result {})", result.0);
+            println!(
+                "  rate          REFUSED after {sent} requests (result {})",
+                result.0
+            );
             println!("                muvor is likely 'untrusted' at 5/s. Add to");
             println!("                ~/.config/uictl/clients:");
             let exe = exe_path();
@@ -311,13 +326,16 @@ fn check() -> Result<(), Box<dyn std::error::Error>> {
     let a11y_dir = std::path::Path::new(&dir).join("at-spi");
     let found = std::fs::read_dir(&a11y_dir).ok().and_then(|entries| {
         entries.flatten().map(|e| e.file_name()).find(|n| {
-            n.to_str().is_some_and(|n| n == "bus" || n.starts_with("bus_"))
+            n.to_str()
+                .is_some_and(|n| n == "bus" || n.starts_with("bus_"))
         })
     });
     match &found {
         Some(name) => {
             println!("a11y bus       {}", a11y_dir.join(name).display());
-            println!("  present      (plan.md §4.1: the toolkit-accessibility flag is not the gate)");
+            println!(
+                "  present      (plan.md §4.1: the toolkit-accessibility flag is not the gate)"
+            );
         }
         None => {
             println!("a11y bus       {}/bus*", a11y_dir.display());
@@ -327,14 +345,17 @@ fn check() -> Result<(), Box<dyn std::error::Error>> {
 
     // §4.7a layer 0. Read only — `check` reports, it does not change session
     // state; the daemon is what claims this, and puts it back.
-    println!("a11y announce  {}", match crate::announce::is_enabled() {
-        Ok(true) => "on           applications will emit events".to_owned(),
-        Ok(false) => {
-            "OFF          applications emit NO events at all (§4.7a).\n               `muvor daemon` turns it on at startup and restores it on exit"
+    println!(
+        "a11y announce  {}",
+        match crate::announce::is_enabled() {
+            Ok(true) => "on           applications will emit events".to_owned(),
+            Ok(false) => {
+                "OFF          applications emit NO events at all (§4.7a).\n               `muvor daemon` turns it on at startup and restores it on exit"
                 .to_owned()
+            }
+            Err(e) => format!("unreadable   ({e})"),
         }
-        Err(e) => format!("unreadable   ({e})"),
-    });
+    );
 
     // §12.3, and the line that was wrong about it until 2026-08-25.
     //
@@ -355,18 +376,25 @@ fn check() -> Result<(), Box<dyn std::error::Error>> {
     let v8 = version >= 8;
     match shell::Shell::connect().and_then(|sh| sh.probe()) {
         Ok((_, _, np, nr)) if v8 => {
-            println!("hold gesture   {}", if np > 0 && nr > 0 {
-                format!("available    the overlay handles press and release ({np} down, {nr} up)")
-            } else if np > 0 {
-                format!("SUSPECT      {np} presses handled, no releases — hold a label key and")
-                    + "\n               re-run. If it stays at zero the key focus is not held"
-            } else {
-                "untested     no key has reached the overlay yet. Press the hotkey, type a\n                                label, and run this again — v8 cannot fail silently the way v7 did"
+            println!(
+                "hold gesture   {}",
+                if np > 0 && nr > 0 {
+                    format!(
+                        "available    the overlay handles press and release ({np} down, {nr} up)"
+                    )
+                } else if np > 0 {
+                    format!("SUSPECT      {np} presses handled, no releases — hold a label key and")
+                        + "\n               re-run. If it stays at zero the key focus is not held"
+                } else {
+                    "untested     no key has reached the overlay yet. Press the hotkey, type a\n                                label, and run this again — v8 cannot fail silently the way v7 did"
                     .to_owned()
-            });
+                }
+            );
         }
         Ok((_, _, np, nr)) => {
-            println!("hold gesture   UNAVAILABLE  extension v{version} watches the stage, and mutter");
+            println!(
+                "hold gesture   UNAVAILABLE  extension v{version} watches the stage, and mutter"
+            );
             println!("               consumes a grabbed key before any stage signal exists");
             println!("               (src/core/events.c). Every hold is a click; ' is the entry.");
             println!("               {np} down / {nr} up is what it overheard, not what it needs.");
@@ -478,10 +506,16 @@ fn shell_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
                 println!("no focused window");
             } else {
                 println!("focused         {}", w.title);
-                println!("frame rect      {},{} {}x{}   (screen coordinates)", w.x, w.y, w.w, w.h);
+                println!(
+                    "frame rect      {},{} {}x{}   (screen coordinates)",
+                    w.x, w.y, w.w, w.h
+                );
                 println!();
                 println!("This is the origin D13 says AT-SPI cannot know: a target's");
-                println!("window-relative bounds plus {},{} is where it really is.", w.x, w.y);
+                println!(
+                    "window-relative bounds plus {},{} is where it really is.",
+                    w.x, w.y
+                );
             }
             Ok(())
         }
@@ -498,7 +532,10 @@ fn shell_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
                     return Err("no focused window to draw in".into());
                 }
                 let hints = grid(&w);
-                println!("window          {} at {},{} {}x{}", w.title, w.x, w.y, w.w, w.h);
+                println!(
+                    "window          {} at {},{} {}x{}",
+                    w.title, w.x, w.y, w.w, w.h
+                );
                 shell.show(&hints)?;
             }
             println!("overlay up — type a label, or Escape.");
@@ -528,9 +565,13 @@ fn shell_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
                 shell::Outcome::TimedOut => println!("nothing arrived"),
                 shell::Outcome::Deepen => println!("deepen — Tab, asking for tier 2 (D18)"),
                 shell::Outcome::KeyDown(k) => println!("key down        {k}"),
-                shell::Outcome::KeyRepeat(k) => println!("key repeat      {k}  — the keyboard, not a hand (v10)"),
+                shell::Outcome::KeyRepeat(k) => {
+                    println!("key repeat      {k}  — the keyboard, not a hand (v10)")
+                }
                 shell::Outcome::KeyUp(k) => println!("key up          {k}"),
-                shell::Outcome::TypedHold(l) => println!("typed (held)    {l}  — movement mode, §12"),
+                shell::Outcome::TypedHold(l) => {
+                    println!("typed (held)    {l}  — movement mode, §12")
+                }
             }
             Ok(())
         }
@@ -562,7 +603,10 @@ fn capture_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
                 i += 2;
             }
             "--repeat" => {
-                repeat = args.get(i + 1).ok_or("capture: --repeat needs a count")?.parse()?;
+                repeat = args
+                    .get(i + 1)
+                    .ok_or("capture: --repeat needs a count")?
+                    .parse()?;
                 i += 2;
             }
             other => return Err(format!("capture: unexpected argument {other}").into()),
@@ -580,7 +624,10 @@ fn capture_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     }
     let frame = last.ok_or("capture: --repeat 0 captured nothing")?;
 
-    println!("area            {},{} {}x{}   (screen coordinates)", frame.x, frame.y, frame.w, frame.h);
+    println!(
+        "area            {},{} {}x{}   (screen coordinates)",
+        frame.x, frame.y, frame.w, frame.h
+    );
     println!("scale           {}", frame.scale);
     println!("png             {} bytes", frame.png.len());
     let raw = i64::from(frame.w) * i64::from(frame.h) * 4;
@@ -604,7 +651,6 @@ fn capture_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
-
 
 /// §5.4's dataset generator — a captured frame plus the AT-SPI bounds for
 /// that same frame, written as one labelled sample (M6, D11).
@@ -753,8 +799,14 @@ fn sample_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
         Some(f) => {
             j.push_str(&format!("    \"app\": {},\n", quote(&f.app)));
             j.push_str(&format!("    \"a11y_title\": {},\n", quote(&f.title)));
-            j.push_str(&format!("    \"a11y_role\": {},\n", quote(&f.role.to_string())));
-            j.push_str(&format!("    \"focus_source\": {},\n", quote(f.focus.as_str())));
+            j.push_str(&format!(
+                "    \"a11y_role\": {},\n",
+                quote(&f.role.to_string())
+            ));
+            j.push_str(&format!(
+                "    \"focus_source\": {},\n",
+                quote(f.focus.as_str())
+            ));
             j.push_str(&format!(
                 "    \"a11y_frame\": {{ \"x\": {}, \"y\": {}, \"w\": {}, \"h\": {} }},\n",
                 f.bounds.x, f.bounds.y, f.bounds.w, f.bounds.h
@@ -829,7 +881,11 @@ fn sample_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     // not hold still needs the list, and it is the same list either way.
     j.push_str("  \"drift\": [\n");
     for (n, d) in drift.iter().enumerate() {
-        j.push_str(&format!("    {}{}\n", quote(d), if n + 1 == drift.len() { "" } else { "," }));
+        j.push_str(&format!(
+            "    {}{}\n",
+            quote(d),
+            if n + 1 == drift.len() { "" } else { "," }
+        ));
     }
     j.push_str("  ]\n}\n");
 
@@ -838,8 +894,16 @@ fn sample_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::write(&json_path, j)?;
     std::fs::write(&png_path, &shot.png)?;
 
-    println!("window          {} — {}  [{}]", frame.as_ref().map_or("(no a11y tree)", |f| f.app.as_str()), win.title, win.wm_class);
-    println!("frame           {},{} {}x{}   scale {}", shot.x, shot.y, shot.w, shot.h, shot.scale);
+    println!(
+        "window          {} — {}  [{}]",
+        frame.as_ref().map_or("(no a11y tree)", |f| f.app.as_str()),
+        win.title,
+        win.wm_class
+    );
+    println!(
+        "frame           {},{} {}x{}   scale {}",
+        shot.x, shot.y, shot.w, shot.h, shot.scale
+    );
     match scan {
         Some(s) => println!(
             "targets         {} labelled, {} rejected   (via {})",
@@ -879,12 +943,18 @@ fn sample_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
 /// they name the target rather than dumping both structures.
 fn drift_between(a: &muvor_atspi::Scan, b: &muvor_atspi::Scan) -> Vec<String> {
     use std::collections::BTreeMap;
-    let index = |s: &muvor_atspi::Scan| -> BTreeMap<String, (String, String, muvor_atspi::WindowRect)> {
-        s.targets
-            .iter()
-            .map(|t| (t.path.clone(), (t.role.to_string(), t.name.clone(), t.bounds)))
-            .collect()
-    };
+    let index =
+        |s: &muvor_atspi::Scan| -> BTreeMap<String, (String, String, muvor_atspi::WindowRect)> {
+            s.targets
+                .iter()
+                .map(|t| {
+                    (
+                        t.path.clone(),
+                        (t.role.to_string(), t.name.clone(), t.bounds),
+                    )
+                })
+                .collect()
+        };
     let (x, y) = (index(a), index(b));
     let mut out = Vec::new();
     for (path, (role, name, bounds)) in &x {
@@ -939,8 +1009,11 @@ fn detect_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
                 i += 2;
             }
             "--click" => {
-                click = Some(args.get(i + 1).ok_or("detect: --click needs an item number")?
-                    .parse::<usize>()?);
+                click = Some(
+                    args.get(i + 1)
+                        .ok_or("detect: --click needs an item number")?
+                        .parse::<usize>()?,
+                );
                 i += 2;
             }
             "--dry-run" => {
@@ -948,7 +1021,10 @@ fn detect_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
                 i += 1;
             }
             "--after" => {
-                after = args.get(i + 1).ok_or("detect: --after needs seconds")?.parse()?;
+                after = args
+                    .get(i + 1)
+                    .ok_or("detect: --after needs seconds")?
+                    .parse()?;
                 i += 2;
             }
             other => return Err(format!("detect: unexpected argument {other}").into()),
@@ -972,7 +1048,7 @@ fn detect_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     let (mut occupied, provenance) = match &found.value {
         Some(f) => {
             let scan = det.targets(f, None, true)?.value;
-            let (wx, wy) = win.origin();   // §5.1h, not win.x/win.y
+            let (wx, wy) = win.origin(); // §5.1h, not win.x/win.y
             let to_screen = |x: i32, y: i32| (wx + x - f.bounds.x, wy + y - f.bounds.y);
             let rects = scan
                 .targets
@@ -1009,9 +1085,23 @@ fn detect_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     let block = muvor_core::opaque_block(area, &occupied);
     let t_scope = t_scope.elapsed();
 
-    println!("window          {} — {}  [{}]", found.value.as_ref().map_or("(no a11y tree)", |f| f.app.as_str()), win.title, win.wm_class);
-    println!("  frame         {},{} {}x{}", area.x, area.y, area.w, area.h);
-    println!("  explained     {} targets via {provenance}", occupied.len());
+    println!(
+        "window          {} — {}  [{}]",
+        found
+            .value
+            .as_ref()
+            .map_or("(no a11y tree)", |f| f.app.as_str()),
+        win.title,
+        win.wm_class
+    );
+    println!(
+        "  frame         {},{} {}x{}",
+        area.x, area.y, area.w, area.h
+    );
+    println!(
+        "  explained     {} targets via {provenance}",
+        occupied.len()
+    );
 
     let Some(block) = block else {
         println!("  opaque        none — the tree explains every pixel of this window");
@@ -1021,7 +1111,10 @@ fn detect_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     };
     let cover = 100.0 * block.area() as f64 / area.area().max(1) as f64;
-    println!("  opaque block  {},{} {}x{}   {cover:.0}% of the window", block.x, block.y, block.w, block.h);
+    println!(
+        "  opaque block  {},{} {}x{}   {cover:.0}% of the window",
+        block.x, block.y, block.w, block.h
+    );
 
     // The detector's own parameters are pixel distances, and the capture can
     // be a different size from the rectangle it covers on a fractional
@@ -1046,7 +1139,14 @@ fn detect_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     }
     for (n, r) in items.iter().enumerate().take(24) {
         let (cx, cy) = r.centre();
-        println!("  {:>3}  {},{} {}x{}   click {cx},{cy}", n + 1, r.x, r.y, r.w, r.h);
+        println!(
+            "  {:>3}  {},{} {}x{}   click {cx},{cy}",
+            n + 1,
+            r.x,
+            r.y,
+            r.w,
+            r.h
+        );
     }
     if items.len() > 24 {
         println!("  ...  and {} more", items.len() - 24);
@@ -1054,12 +1154,29 @@ fn detect_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
 
     println!();
     println!("timings (ms)");
-    println!("  capture       {:>7.2}   D17: full-res PNG, off the hot path", ms(t_cap));
-    println!("  decode        {:>7.2}   PNG -> luma, {}x{}", ms(t_dec), luma.w, luma.h);
-    println!("  scope         {:>7.2}   largest rectangle the tree cannot explain", ms(t_scope));
-    println!("  detect        {:>7.2}   sobel, projections, cells", ms(t_det));
+    println!(
+        "  capture       {:>7.2}   D17: full-res PNG, off the hot path",
+        ms(t_cap)
+    );
+    println!(
+        "  decode        {:>7.2}   PNG -> luma, {}x{}",
+        ms(t_dec),
+        luma.w,
+        luma.h
+    );
+    println!(
+        "  scope         {:>7.2}   largest rectangle the tree cannot explain",
+        ms(t_scope)
+    );
+    println!(
+        "  detect        {:>7.2}   sobel, projections, cells",
+        ms(t_det)
+    );
     println!("  ------------------------");
-    println!("  without capture {:>5.2}   what this would cost on a frame already in hand", ms(t_dec) + ms(t_scope) + ms(t_det));
+    println!(
+        "  without capture {:>5.2}   what this would cost on a frame already in hand",
+        ms(t_dec) + ms(t_scope) + ms(t_det)
+    );
 
     if let Some(n) = click {
         cv_click(n, &items, &luma, &shell, &det, &win, block, params, dry_run)?;
@@ -1073,16 +1190,26 @@ fn detect_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
             px.fill(l);
         }
         let stroke = |rgb: &mut Vec<u8>, r: Rect, c: [u8; 3]| {
-            let (x0, y0) = ((r.x - luma.origin.0).max(0) as usize, (r.y - luma.origin.1).max(0) as usize);
-            let (x1, y1) = ((x0 + r.w.max(0) as usize).min(luma.w), (y0 + r.h.max(0) as usize).min(luma.h));
+            let (x0, y0) = (
+                (r.x - luma.origin.0).max(0) as usize,
+                (r.y - luma.origin.1).max(0) as usize,
+            );
+            let (x1, y1) = (
+                (x0 + r.w.max(0) as usize).min(luma.w),
+                (y0 + r.h.max(0) as usize).min(luma.h),
+            );
             for x in x0..x1 {
                 for y in [y0, y1.saturating_sub(1)] {
-                    if y < luma.h { rgb[(y * luma.w + x) * 3..][..3].copy_from_slice(&c); }
+                    if y < luma.h {
+                        rgb[(y * luma.w + x) * 3..][..3].copy_from_slice(&c);
+                    }
                 }
             }
             for y in y0..y1 {
                 for x in [x0, x1.saturating_sub(1)] {
-                    if x < luma.w { rgb[(y * luma.w + x) * 3..][..3].copy_from_slice(&c); }
+                    if x < luma.w {
+                        rgb[(y * luma.w + x) * 3..][..3].copy_from_slice(&c);
+                    }
                 }
             }
         };
@@ -1091,7 +1218,8 @@ fn detect_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
             stroke(&mut rgb, *r, [0, 255, 255]);
         }
         let file = std::fs::File::create(path)?;
-        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), luma.w as u32, luma.h as u32);
+        let mut enc =
+            png::Encoder::new(std::io::BufWriter::new(file), luma.w as u32, luma.h as u32);
         enc.set_color(png::ColorType::Rgb);
         enc.set_depth(png::BitDepth::Eight);
         enc.write_header()?.write_image_data(&rgb)?;
@@ -1159,9 +1287,13 @@ fn free_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     // middle of the screen first.
     let start = shell.pointer()?;
     let mut free = muvor_core::Free::new(start, bounds, muvor_core::free::Params::default());
-    println!("free mode       pointer at {},{}  screen {}x{} at {ox:.0},{oy:.0}",
-        start.0, start.1, bounds.w, bounds.h);
-    println!("  hjkl          left / down / up / right (vim), accelerating while you hold a direction");
+    println!(
+        "free mode       pointer at {},{}  screen {}x{} at {ox:.0},{oy:.0}",
+        start.0, start.1, bounds.w, bounds.h
+    );
+    println!(
+        "  hjkl          left / down / up / right (vim), accelerating while you hold a direction"
+    );
     println!("  space         left click");
     println!("  q             leave");
     if dry_run {
@@ -1170,18 +1302,20 @@ fn free_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut last = std::time::Instant::now();
     let mut moves = 0u32;
-    let apply = |free: &muvor_core::Free,
-                     client: &mut Client|
-     -> Result<(), Box<dyn std::error::Error>> {
-        let (x, y) = free.pos();
-        let (dx, dy) = mapping.to_device(x, y);
-        if !dry_run {
-            client.move_abs(dx, dy)?;
-        }
-        Ok(())
-    };
+    let apply =
+        |free: &muvor_core::Free, client: &mut Client| -> Result<(), Box<dyn std::error::Error>> {
+            let (x, y) = free.pos();
+            let (dx, dy) = mapping.to_device(x, y);
+            if !dry_run {
+                client.move_abs(dx, dy)?;
+            }
+            Ok(())
+        };
 
-    let mut feed = |line: &str, client: &mut Client, free: &mut muvor_core::Free, moves: &mut u32|
+    let mut feed = |line: &str,
+                    client: &mut Client,
+                    free: &mut muvor_core::Free,
+                    moves: &mut u32|
      -> Result<bool, Box<dyn std::error::Error>> {
         for c in line.chars() {
             if let Some(dir) = muvor_core::Dir::from_key(c) {
@@ -1282,8 +1416,10 @@ fn free_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
 
     let (x, y) = free.pos();
     println!();
-    println!("left free mode  pointer at {x},{y} after {moves} move{}",
-        if moves == 1 { "" } else { "s" });
+    println!(
+        "left free mode  pointer at {x},{y} after {moves} move{}",
+        if moves == 1 { "" } else { "s" }
+    );
     Ok(())
 }
 
@@ -1375,15 +1511,26 @@ fn panes(
         let found = det.frame_for_window(&win.title, win.pid, (win.w, win.h))?;
         let t_frame = found.elapsed;
         let Some(frame) = found.value else {
-            say!(out, "  window         {} '{}' — no accessibility tree (D12), camera only",
-                win.wm_class, win.title);
+            say!(
+                out,
+                "  window         {} '{}' — no accessibility tree (D12), camera only",
+                win.wm_class,
+                win.title
+            );
             continue;
         };
         let scanned = det.targets(&frame, None, true)?;
         let t_detect = scanned.elapsed;
         let scan = scanned.value;
         panes.push(Pane {
-            win: win.clone(), frame, scan, above, area, visible, t_frame, t_detect,
+            win: win.clone(),
+            frame,
+            scan,
+            above,
+            area,
+            visible,
+            t_frame,
+            t_detect,
         });
     }
     Ok(panes)
@@ -1509,8 +1656,11 @@ fn assemble(
             occupied.extend(pane.above.iter().copied().filter(|r| overlaps(*r, area)));
 
             let Some(block) = muvor_core::opaque_block(area, &occupied) else {
-                say!(out, "  deep           {} — the tree and the stack explain every pixel",
-                    pane.win.wm_class);
+                say!(
+                    out,
+                    "  deep           {} — the tree and the stack explain every pixel",
+                    pane.win.wm_class
+                );
                 continue;
             };
             let (items, found) =
@@ -1523,12 +1673,19 @@ fn assemble(
                 });
                 cv_pane.push(pi);
             }
-            say!(out, "  deep           {},{} {}x{} opaque in {} -> {}",
-                block.x, block.y, block.w, block.h, pane.win.wm_class,
+            say!(
+                out,
+                "  deep           {},{} {}x{} opaque in {} -> {}",
+                block.x,
+                block.y,
+                block.w,
+                block.h,
+                pane.win.wm_class,
                 match found {
                     muvor_core::Found::Grid(n) => format!("{n} items, a grid (§5.4f)"),
                     muvor_core::Found::Single => "one centre target (D11)".to_owned(),
-                });
+                }
+            );
         }
         t_deep = t.elapsed();
     }
@@ -1552,8 +1709,11 @@ fn assemble(
         .into());
     }
     if hidden > 0 {
-        say!(out, "  occluded       {hidden} tree target{} dropped — click point covered (§4.3)",
-            if hidden == 1 { "" } else { "s" });
+        say!(
+            out,
+            "  occluded       {hidden} tree target{} dropped — click point covered (§4.3)",
+            if hidden == 1 { "" } else { "s" }
+        );
     }
 
     let t_label = std::time::Instant::now();
@@ -1569,8 +1729,13 @@ fn assemble(
         .map(|&(x, y, w, h)| Point::new(x + w / 2, y + h / 2))
         .collect();
     let ox = origin_x;
-    let labels =
-        Labels::in_columns(Alphabet::default(), Alphabet::ranks(), &points, ox as i32, span_w as i32);
+    let labels = Labels::in_columns(
+        Alphabet::default(),
+        Alphabet::ranks(),
+        &points,
+        ox as i32,
+        span_w as i32,
+    );
     let t_label = t_label.elapsed();
 
     // §5.1a: the badge sits beside the target rather than on top of it, and
@@ -1601,12 +1766,29 @@ fn assemble(
             // Already screen-space: `place_all` was given screen bounds.
             let (x, y, w, h) = placements[i].badge();
             let (cx, cy) = placements[i].click();
-            shell::Hint { x, y, w, h, click_x: cx, click_y: cy, label: label.to_owned() }
+            shell::Hint {
+                x,
+                y,
+                w,
+                h,
+                click_x: cx,
+                click_y: cy,
+                label: label.to_owned(),
+            }
         })
         .collect();
 
-
-    Ok(Assembly { aims, cv, cv_pane, labels, placements, hints, deep: go_deep, t_deep, t_label })
+    Ok(Assembly {
+        aims,
+        cv,
+        cv_pane,
+        labels,
+        placements,
+        hints,
+        deep: go_deep,
+        t_deep,
+        t_label,
+    })
 }
 
 /// What a badge points at (D18).
@@ -1655,7 +1837,10 @@ fn revalidate_cv(
     let luma = frame::decode(&shot.png, (shot.x, shot.y))?;
     let area = clip(Rect::new(win.x, win.y, win.w, win.h), luma.bounds());
     let mut occupied = Vec::new();
-    if let Some(f) = det.frame_for_window(&win.title, win.pid, (win.w, win.h))?.value {
+    if let Some(f) = det
+        .frame_for_window(&win.title, win.pid, (win.w, win.h))?
+        .value
+    {
         let (wx, wy) = win.origin();
         occupied = det
             .targets(&f, None, true)?
@@ -1663,7 +1848,12 @@ fn revalidate_cv(
             .targets
             .iter()
             .map(|t| {
-                Rect::new(wx + t.bounds.x - f.bounds.x, wy + t.bounds.y - f.bounds.y, t.bounds.w, t.bounds.h)
+                Rect::new(
+                    wx + t.bounds.x - f.bounds.x,
+                    wy + t.bounds.y - f.bounds.y,
+                    t.bounds.w,
+                    t.bounds.h,
+                )
             })
             .filter(|r| overlaps(*r, area))
             .collect();
@@ -1680,7 +1870,13 @@ fn revalidate_cv(
     };
     let params = muvor_core::Params::for_scale(shot.scale);
     let (fresh, _) = muvor_core::targets_in(&luma.pixels, luma.w, block, luma.origin, params);
-    Ok(muvor_core::revalidate(claim, &fresh, &luma.pixels, luma.w, luma.origin))
+    Ok(muvor_core::revalidate(
+        claim,
+        &fresh,
+        &luma.pixels,
+        luma.w,
+        luma.origin,
+    ))
 }
 
 /// Click a CV target, through §4.5b's validation.
@@ -1705,16 +1901,22 @@ fn cv_click(
     params: muvor_core::Params,
     dry_run: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let item = *items
-        .get(n.wrapping_sub(1))
-        .ok_or_else(|| format!("detect: --click {n} but only {} items were found", items.len()))?;
+    let item = *items.get(n.wrapping_sub(1)).ok_or_else(|| {
+        format!(
+            "detect: --click {n} but only {} items were found",
+            items.len()
+        )
+    })?;
     let claim = muvor_core::CvClaim {
         rect: item,
         click: item.centre(),
         print: muvor_core::Fingerprint::of(&luma.pixels, luma.w, item, luma.origin),
     };
     println!();
-    println!("claim           item {n} at {},{} {}x{}", item.x, item.y, item.w, item.h);
+    println!(
+        "claim           item {n} at {},{} {}x{}",
+        item.x, item.y, item.w, item.h
+    );
 
     // §4.5b: re-observe through the same channel that found it. The frame
     // must be taken with nothing of muvor's own drawn over the target —
@@ -1724,9 +1926,14 @@ fn cv_click(
     let shot = shell.capture()?;
     let fresh_luma = frame::decode(&shot.png, (shot.x, shot.y))?;
     let win_now = shell.focused_window()?;
-    let area = clip(Rect::new(win_now.x, win_now.y, win_now.w, win_now.h), fresh_luma.bounds());
+    let area = clip(
+        Rect::new(win_now.x, win_now.y, win_now.w, win_now.h),
+        fresh_luma.bounds(),
+    );
     let mut occupied = Vec::new();
-    if let Some(f) = det.frame_for_window(&win_now.title, win_now.pid, (win_now.w, win_now.h))?.value
+    if let Some(f) = det
+        .frame_for_window(&win_now.title, win_now.pid, (win_now.w, win_now.h))?
+        .value
     {
         let scan = det.targets(&f, None, true)?.value;
         occupied = scan
@@ -1744,11 +1951,25 @@ fn cv_click(
             .collect();
     }
     let fresh_block = muvor_core::opaque_block(area, &occupied).unwrap_or(block);
-    let (fresh, _) =
-        muvor_core::targets_in(&fresh_luma.pixels, fresh_luma.w, fresh_block, fresh_luma.origin, params);
-    let verdict =
-        muvor_core::revalidate(&claim, &fresh, &fresh_luma.pixels, fresh_luma.w, fresh_luma.origin);
-    println!("validate        {:>6.2} ms — {}", ms(t.elapsed()), verdict.why());
+    let (fresh, _) = muvor_core::targets_in(
+        &fresh_luma.pixels,
+        fresh_luma.w,
+        fresh_block,
+        fresh_luma.origin,
+        params,
+    );
+    let verdict = muvor_core::revalidate(
+        &claim,
+        &fresh,
+        &fresh_luma.pixels,
+        fresh_luma.w,
+        fresh_luma.origin,
+    );
+    println!(
+        "validate        {:>6.2} ms — {}",
+        ms(t.elapsed()),
+        verdict.why()
+    );
 
     // The window itself moving is not something revalidate can see: it
     // compares rectangles in screen space, and if the whole window shifted
@@ -1775,7 +1996,10 @@ fn cv_click(
     }
     let t_click = std::time::Instant::now();
     client.click_at(dx, dy, Button::Left)?;
-    println!("injected        {:>6.2} ms  BATCH move+press+release", ms(t_click.elapsed()));
+    println!(
+        "injected        {:>6.2} ms  BATCH move+press+release",
+        ms(t_click.elapsed())
+    );
     Ok(())
 }
 
@@ -1783,8 +2007,12 @@ fn cv_click(
 fn clip(r: Rect, bounds: Rect) -> Rect {
     let x = r.x.max(bounds.x);
     let y = r.y.max(bounds.y);
-    let x1 = r.x.saturating_add(r.w).min(bounds.x.saturating_add(bounds.w));
-    let y1 = r.y.saturating_add(r.h).min(bounds.y.saturating_add(bounds.h));
+    let x1 =
+        r.x.saturating_add(r.w)
+            .min(bounds.x.saturating_add(bounds.w));
+    let y1 =
+        r.y.saturating_add(r.h)
+            .min(bounds.y.saturating_add(bounds.h));
     Rect::new(x, y, (x1 - x).max(0), (y1 - y).max(0))
 }
 
@@ -1794,7 +2022,6 @@ fn overlaps(a: Rect, b: Rect) -> bool {
         && a.y < b.y.saturating_add(b.h)
         && b.y < a.y.saturating_add(a.h)
 }
-
 
 /// Minimal JSON string escaping. Hand-rolled because this workspace carries
 /// no serialization dependency and one flat object does not justify adding
@@ -1841,7 +2068,11 @@ fn dump(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
                 i += 2;
             }
             "--pid" => {
-                pid = Some(args.get(i + 1).ok_or("--pid needs a number")?.parse::<u32>()?);
+                pid = Some(
+                    args.get(i + 1)
+                        .ok_or("--pid needs a number")?
+                        .parse::<u32>()?,
+                );
                 i += 2;
             }
             "--via" => {
@@ -1854,7 +2085,7 @@ fn dump(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
                         return Err(format!(
                             "--via {other}: expected mirror|collection|cache|walk"
                         )
-                        .into())
+                        .into());
                     }
                 });
                 i += 2;
@@ -1916,7 +2147,10 @@ fn dump(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     };
     println!("   (via {})", frame.focus.as_str());
-    println!("window           {} — {}  [{}]", frame.app, frame.title, frame.role);
+    println!(
+        "window           {} — {}  [{}]",
+        frame.app, frame.title, frame.role
+    );
     println!("                 {} on {}", frame.path, frame.bus_name);
     println!("bounds           {}", frame.bounds);
 
@@ -1943,7 +2177,10 @@ fn dump(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
 
     if tree {
         println!();
-        println!("mirror nodes for {} (frame is {})", frame.bus_name, frame.path);
+        println!(
+            "mirror nodes for {} (frame is {})",
+            frame.bus_name, frame.path
+        );
         for (path, parent, role, name) in det.mirror_nodes(&frame.bus_name, 20)? {
             println!("  {path:<44} parent {parent:<44} {role} {name}");
         }
@@ -1972,7 +2209,11 @@ fn dump(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
         s.provenance.as_str(),
         s.examined,
         s.candidates,
-        if s.truncated { format!(" (capped at {})", muvor_atspi::probe::MAX_NODES) } else { String::new() }
+        if s.truncated {
+            format!(" (capped at {})", muvor_atspi::probe::MAX_NODES)
+        } else {
+            String::new()
+        }
     );
     if let (Some(age), Some(updates)) = (s.mirror_age, s.mirror_updates) {
         println!(
@@ -1982,10 +2223,16 @@ fn dump(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     println!("  select         {:>6.2} ms", ms(s.select));
-    println!("  resolve        {:>6.2} ms   {} over {} survivors",
+    println!(
+        "  resolve        {:>6.2} ms   {} over {} survivors",
         ms(s.resolve),
-        if metadata { "role+name+extents" } else { "extents only" },
-        s.candidates);
+        if metadata {
+            "role+name+extents"
+        } else {
+            "extents only"
+        },
+        s.candidates
+    );
     // The M2 exit criterion is about detection, so it is select+resolve and
     // not the window hunt above it: §4.3's enumeration is what M4 deletes.
     let total = ms(s.select) + ms(s.resolve);
@@ -1995,7 +2242,10 @@ fn dump(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
         if total <= 5.0 { "inside" } else { "OVER" }
     );
     println!();
-    println!("{} targets   (bounds are WINDOW-RELATIVE, D13 — screen coords land at M4)", s.targets.len());
+    println!(
+        "{} targets   (bounds are WINDOW-RELATIVE, D13 — screen coords land at M4)",
+        s.targets.len()
+    );
 
     // D5: labels are assigned by screen column (§5.3b), and this list is
     // printed in that same order — one ordering in the product, not one for
@@ -2013,10 +2263,21 @@ fn dump(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
             Point::new(x, y)
         })
         .collect();
-    let labels = Labels::in_columns(Alphabet::default(), Alphabet::ranks(), &points, 0, frame.bounds.w);
+    let labels = Labels::in_columns(
+        Alphabet::default(),
+        Alphabet::ranks(),
+        &points,
+        0,
+        frame.bounds.w,
+    );
     for (label, i) in labels.iter() {
         let t = &s.targets[i];
-        println!("  {label}  {:<16} {:<20} {}", t.role.to_string(), t.bounds.to_string(), t.name);
+        println!(
+            "  {label}  {:<16} {:<20} {}",
+            t.role.to_string(),
+            t.bounds.to_string(),
+            t.name
+        );
     }
 
     if let Some(keys) = typed {
@@ -2025,7 +2286,10 @@ fn dump(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
         for c in keys.chars() {
             match session.press(c) {
                 Progress::Pending { matches } => {
-                    println!("  '{c}'  -> {matches} labels still match ({}…)", session.typed());
+                    println!(
+                        "  '{c}'  -> {matches} labels still match ({}…)",
+                        session.typed()
+                    );
                 }
                 Progress::Hit { target } => {
                     let t = &s.targets[target];
@@ -2035,12 +2299,21 @@ fn dump(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
                     // supplies that at M4 — so "room on the left" is judged
                     // window-relative, which is the screen's answer too for
                     // the maximized windows dump is usually pointed at.
-                    let spot = place(t.bounds.x, t.bounds.y, t.bounds.w, t.bounds.h, t.bounds.x >= BADGE_W);
+                    let spot = place(
+                        t.bounds.x,
+                        t.bounds.y,
+                        t.bounds.w,
+                        t.bounds.h,
+                        t.bounds.x >= BADGE_W,
+                    );
                     let (cx, cy) = spot.click();
                     println!("  '{c}'  -> HIT {} '{}'", t.role, t.name);
                     println!("         would click {cx},{cy} window-relative, plus the window");
                     println!("         origin the compositor supplies (D13)");
-                    println!("         badge {:?} of it, click at its centre (§5.1a)", spot.side);
+                    println!(
+                        "         badge {:?} of it, click at its centre (§5.1a)",
+                        spot.side
+                    );
                     // The §4.5 check, run here for the same reason `--dump`
                     // exists at all: it is the only way to exercise it
                     // against a real application without a hotkey, a grab
@@ -2048,7 +2321,11 @@ fn dump(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
                     // whether `muvor hint` injects.
                     let claim = Claim::at(t, cx, cy);
                     let v = det.verify(&frame, &claim)?;
-                    println!("         validate {:.2} ms — {}", v.ms(), v.value.verdict.why());
+                    println!(
+                        "         validate {:.2} ms — {}",
+                        v.ms(),
+                        v.value.verdict.why()
+                    );
                     for (depth, step) in v.value.chain.iter().enumerate() {
                         println!("         {:width$}{step}", "", width = depth * 2);
                     }
@@ -2065,7 +2342,12 @@ fn dump(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
         println!();
         println!("{} rejected", s.rejects.len());
         for r in &s.rejects {
-            println!("  {:<16} {:<20} {}", r.why.as_str(), r.role.to_string(), r.name);
+            println!(
+                "  {:<16} {:<20} {}",
+                r.why.as_str(),
+                r.role.to_string(),
+                r.name
+            );
         }
     } else if !s.rejects.is_empty() {
         println!();
@@ -2099,8 +2381,14 @@ fn poke(args: &[&str], screen: (i64, i64)) -> Result<(), Box<dyn std::error::Err
         geom::assumed(screen.0 as i32, screen.1 as i32, max).to_device(x as i32, y as i32)
     };
     c.move_abs(dx, dy)?;
-    println!("MOVE_ABS {dx} {dy}  (max {max}{})",
-        if raw { String::new() } else { format!(", from {x},{y} px of {}x{}", screen.0, screen.1) });
+    println!(
+        "MOVE_ABS {dx} {dy}  (max {max}{})",
+        if raw {
+            String::new()
+        } else {
+            format!(", from {x},{y} px of {}x{}", screen.0, screen.1)
+        }
+    );
     Ok(())
 }
 
@@ -2140,11 +2428,17 @@ fn click(args: &[&str], screen: (i64, i64)) -> Result<(), Box<dyn std::error::Er
     let mut times: u8 = 1;
     let mut rest: Vec<&str> = Vec::new();
     let mut i = 0;
-    let plain: Vec<&str> =
-        args.iter().copied().filter(|a| *a != "--slow" && *a != "--one-frame").collect();
+    let plain: Vec<&str> = args
+        .iter()
+        .copied()
+        .filter(|a| *a != "--slow" && *a != "--one-frame")
+        .collect();
     while i < plain.len() {
         if plain[i] == "--times" {
-            times = plain.get(i + 1).ok_or("click: --times needs a count")?.parse()?;
+            times = plain
+                .get(i + 1)
+                .ok_or("click: --times needs a count")?
+                .parse()?;
             if times == 0 || times > 3 {
                 return Err("click: --times is 1, 2 or 3".into());
             }
@@ -2182,7 +2476,9 @@ fn click(args: &[&str], screen: (i64, i64)) -> Result<(), Box<dyn std::error::Er
         c.button(Button::Left, true)?;
         std::thread::sleep(gap);
         c.button(Button::Left, false)?;
-        println!("SPLIT move, press, release at {x},{y} px ({dx},{dy}) — 40 ms apart, three tokens");
+        println!(
+            "SPLIT move, press, release at {x},{y} px ({dx},{dy}) — 40 ms apart, three tokens"
+        );
         return Ok(());
     }
     // `--one-frame` is the encoding §12.8 replaced, kept as a diagnostic for
@@ -2287,8 +2583,14 @@ fn calibrate_cmd() -> Result<(), Box<dyn std::error::Error>> {
     println!("  x   stage = {:.6} * dev + {:.1}", m.x.m, m.x.c);
     println!("  y   stage = {:.6} * dev + {:.1}", m.y.m, m.y.c);
     println!();
-    println!("0..{} covers  {:.0}x{:.0} px at {:.0},{:.0}", m.max, w, h, ox, oy);
-    println!("             {:.2} device units per px horizontally", f64::from(m.max) / w);
+    println!(
+        "0..{} covers  {:.0}x{:.0} px at {:.0},{:.0}",
+        m.max, w, h, ox, oy
+    );
+    println!(
+        "             {:.2} device units per px horizontally",
+        f64::from(m.max) / w
+    );
     println!();
     println!("§3.5: if that rectangle is the union of your logical monitors, the");
     println!("device spans the desktop. If it is one output, the device is bound to");
@@ -2365,7 +2667,13 @@ pub fn parse_hint(args: &[&str]) -> Result<ipc::Request, Box<dyn std::error::Err
             }
         }
     }
-    Ok(ipc::Request::Hint { after, dry_run, explain, measure, deep })
+    Ok(ipc::Request::Hint {
+        after,
+        dry_run,
+        explain,
+        measure,
+        deep,
+    })
 }
 
 /// Everything a hint needs that is not the hint (§2.5, M5s-b).
@@ -2489,21 +2797,50 @@ pub fn status(session: &mut Session, out: Out<'_>) -> Result<(), Box<dyn std::er
             // desktop nobody has touched since the daemon started emits
             // nothing either. `muvor check` reads the announce flag, which
             // is the half that is worth ruling out first.
-            say!(out, "  NO EVENTS      nothing has arrived yet. If windows have been used since");
-            say!(out, "                 this daemon started, §4.7a's announce flag is the cause —");
-            say!(out, "                 `muvor check` reads it. On an idle desktop this is normal");
+            say!(
+                out,
+                "  NO EVENTS      nothing has arrived yet. If windows have been used since"
+            );
+            say!(
+                out,
+                "                 this daemon started, §4.7a's announce flag is the cause —"
+            );
+            say!(
+                out,
+                "                 `muvor check` reads it. On an idle desktop this is normal"
+            );
         }
         Some(q) if q > QUIET_AFTER => {
-            say!(out, "  QUIET          no events for {:.0}s. If you have been using the desktop,", q.as_secs_f64());
-            say!(out, "                 the subscription has died and every tree below is a");
-            say!(out, "                 snapshot; if you have not, this is what idle looks like");
+            say!(
+                out,
+                "  QUIET          no events for {:.0}s. If you have been using the desktop,",
+                q.as_secs_f64()
+            );
+            say!(
+                out,
+                "                 the subscription has died and every tree below is a"
+            );
+            say!(
+                out,
+                "                 snapshot; if you have not, this is what idle looks like"
+            );
         }
-        Some(q) => say!(out, "  live           last event {:.1}s ago", q.as_secs_f64()),
+        Some(q) => say!(
+            out,
+            "  live           last event {:.1}s ago",
+            q.as_secs_f64()
+        ),
         None => {}
     }
     if stats.value.apps.is_empty() {
-        say!(out, "  EMPTY          nothing has been warmed — no window:activate has arrived,");
-        say!(out, "                 or every app that activated answers Collection (§4.2-iii)");
+        say!(
+            out,
+            "  EMPTY          nothing has been warmed — no window:activate has arrived,"
+        );
+        say!(
+            out,
+            "                 or every app that activated answers Collection (§4.2-iii)"
+        );
     }
     for a in &stats.value.apps {
         say!(
@@ -2529,7 +2866,14 @@ fn hint(
     session: &mut Session,
     out: Out<'_>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let ipc::Request::Hint { after, dry_run, explain, measure, deep } = parse_hint(args)? else {
+    let ipc::Request::Hint {
+        after,
+        dry_run,
+        explain,
+        measure,
+        deep,
+    } = parse_hint(args)?
+    else {
         unreachable!("parse_hint returns a Hint")
     };
     let deep = deep || !tier1_only();
@@ -2564,7 +2908,10 @@ fn hint(
         } else {
             // Whether the daemon is actually being reused is otherwise
             // invisible, and it is the one thing M5s-b changes.
-            format!("kept — hint {} on this session, pointer still", session.hints)
+            format!(
+                "kept — hint {} on this session, pointer still",
+                session.hints
+            )
         }
     );
 
@@ -2593,13 +2940,30 @@ fn hint(
     }
 
     for pane in &panes {
-        say!(out,
+        say!(
+            out,
             "window           {} — {}  pid {}  [{}]{}",
-            pane.frame.app, pane.frame.title, pane.win.pid, pane.win.wm_class,
-            if pane.win.title == win.title { "  (focused)" } else { "" }
+            pane.frame.app,
+            pane.frame.title,
+            pane.win.pid,
+            pane.win.wm_class,
+            if pane.win.title == win.title {
+                "  (focused)"
+            } else {
+                ""
+            }
         );
-        say!(out, "  compositor     {},{} {}x{}", pane.win.x, pane.win.y, pane.win.w, pane.win.h);
-        say!(out, "  a11y frame     {}   matched by {}{}",
+        say!(
+            out,
+            "  compositor     {},{} {}x{}",
+            pane.win.x,
+            pane.win.y,
+            pane.win.w,
+            pane.win.h
+        );
+        say!(
+            out,
+            "  a11y frame     {}   matched by {}{}",
             pane.frame.bounds,
             pane.frame.focus.as_str(),
             if pane.frame.pid_memo {
@@ -2614,13 +2978,23 @@ fn hint(
             // The number that explains a short overlay. Without it, "muvor
             // did not label that" and "muvor labelled it and you cannot see
             // the badge" look identical from the desk (§2.5).
-            say!(out, "  visible        {:.0}% — {} window{} on top",
-                pane.visible * 100.0, pane.above.len(),
-                if pane.above.len() == 1 { "" } else { "s" });
+            say!(
+                out,
+                "  visible        {:.0}% — {} window{} on top",
+                pane.visible * 100.0,
+                pane.above.len(),
+                if pane.above.len() == 1 { "" } else { "s" }
+            );
         }
         if pane.frame.focus == muvor_atspi::FocusSource::Named {
-            say!(out, "  NOTE           the pid matched no application on the a11y bus, so this");
-            say!(out, "                 window was found by title alone — a guess, not identity.");
+            say!(
+                out,
+                "  NOTE           the pid matched no application on the a11y bus, so this"
+            );
+            say!(
+                out,
+                "                 window was found by title alone — a guess, not identity."
+            );
         }
         let (aw, ah) = pane.win.a11y_size();
         if (pane.frame.bounds.w - aw).abs() > 8 || (pane.frame.bounds.h - ah).abs() > 8 {
@@ -2630,11 +3004,16 @@ fn hint(
             // the buffer minus the shadow. A warning that fires on the
             // normal case is a warning nobody reads, and underneath it was a
             // real 26 px error in the origin.
-            say!(out,
+            say!(
+                out,
                 "  MISMATCH       a11y says {}x{}, the compositor's buffer says {aw}x{ah} — the",
-                pane.frame.bounds.w, pane.frame.bounds.h
+                pane.frame.bounds.w,
+                pane.frame.bounds.h
             );
-            say!(out, "                 origin correction may be off by the difference");
+            say!(
+                out,
+                "                 origin correction may be off by the difference"
+            );
         }
     }
 
@@ -2649,7 +3028,14 @@ fn hint(
         .map(|p| p.scan.provenance.as_str())
         .unwrap_or("none");
 
-    let mut asm = assemble(deep, &panes, &session.shell, (span_w, span_h), mapping.origin().0, &mut *out)?;
+    let mut asm = assemble(
+        deep,
+        &panes,
+        &session.shell,
+        (span_w, span_h),
+        mapping.origin().0,
+        &mut *out,
+    )?;
     let (mut aims, mut cv) = (std::mem::take(&mut asm.aims), std::mem::take(&mut asm.cv));
     let mut cv_pane = std::mem::take(&mut asm.cv_pane);
     let (mut labels, mut placements) = (asm.labels.clone(), std::mem::take(&mut asm.placements));
@@ -2691,12 +3077,28 @@ fn hint(
     say!(out);
     say!(out, "timings (ms)     — §5.2 budgets 50, targets 15");
     say!(out, "  focus          {:>6.2}   FocusedWindow", ms(t_focus));
-    say!(out, "  windows        {:>6.2}   Windows + a11y + detect, {} visible pane{}",
-        ms(t_frame), panes.len(), if panes.len() == 1 { "" } else { "s" });
-    say!(out, "    frame        {:>6.2}   compositor -> a11y, summed over the panes", ms(t_a11y));
-    say!(out, "    detect       {:>6.2}   {} tree target{} via {}", ms(t_detect), s_targets,
-        if s_targets == 1 { "" } else { "s" }, provenance);
-    say!(out, 
+    say!(
+        out,
+        "  windows        {:>6.2}   Windows + a11y + detect, {} visible pane{}",
+        ms(t_frame),
+        panes.len(),
+        if panes.len() == 1 { "" } else { "s" }
+    );
+    say!(
+        out,
+        "    frame        {:>6.2}   compositor -> a11y, summed over the panes",
+        ms(t_a11y)
+    );
+    say!(
+        out,
+        "    detect       {:>6.2}   {} tree target{} via {}",
+        ms(t_detect),
+        s_targets,
+        if s_targets == 1 { "" } else { "s" },
+        provenance
+    );
+    say!(
+        out,
         "  label          {:>6.2}   {} deep, {} columns x {} ranks",
         ms(t_label),
         labels.label_len(),
@@ -2708,11 +3110,17 @@ fn hint(
         // Printed separately and *inside* the total, because it is the one
         // stage a user can choose not to pay for (D18) and hiding it in the
         // total would make that choice invisible.
-        say!(out, "  deep           {:>6.2}   capture + decode + detect, {} CV target{}", ms(t_deep), cv.len(),
-            if cv.len() == 1 { "" } else { "s" });
+        say!(
+            out,
+            "  deep           {:>6.2}   capture + decode + detect, {} CV target{}",
+            ms(t_deep),
+            cv.len(),
+            if cv.len() == 1 { "" } else { "s" }
+        );
     }
     say!(out, "  ------------------------");
-    say!(out, 
+    say!(
+        out,
         "  to labels      {:>6.2}   {}",
         ms(to_labels),
         if ms(to_labels) <= 15.0 {
@@ -2730,12 +3138,18 @@ fn hint(
     if measure {
         session.shell.hide().ok();
         say!(out);
-        say!(out, "--measure — overlay down, nothing typed, nothing clicked");
+        say!(
+            out,
+            "--measure — overlay down, nothing typed, nothing clicked"
+        );
         return Ok(());
     }
 
     say!(out);
-    say!(out, "type a label, or Escape. (The overlay takes itself down after 10s.)");
+    say!(
+        out,
+        "type a label, or Escape. (The overlay takes itself down after 10s.)"
+    );
 
     let typed_at = std::time::Instant::now();
     // D18's tier 2, asked for at the right moment: the user has looked at
@@ -2748,57 +3162,75 @@ fn hint(
     // than paying for another capture.
     let (label, held) = loop {
         match keys.next(std::time::Duration::from_secs(30))? {
-        shell::Outcome::Deepen => {
-            if go_deep {
-                say!(out, "Tab — already deep, nothing more to add");
+            shell::Outcome::Deepen => {
+                if go_deep {
+                    say!(out, "Tab — already deep, nothing more to add");
+                    continue;
+                }
+                let t = std::time::Instant::now();
+                let mut again = assemble(
+                    true,
+                    &panes,
+                    &session.shell,
+                    (span_w, span_h),
+                    mapping.origin().0,
+                    &mut *out,
+                )?;
+                aims = std::mem::take(&mut again.aims);
+                cv = std::mem::take(&mut again.cv);
+                cv_pane = std::mem::take(&mut again.cv_pane);
+                labels = again.labels.clone();
+                placements = std::mem::take(&mut again.placements);
+                hints = std::mem::take(&mut again.hints);
+                session.shell.redraw(&hints)?;
+                say!(
+                    out,
+                    "Tab — tier 2 in {:.2} ms, {} targets now",
+                    ms(t.elapsed()),
+                    hints.len()
+                );
                 continue;
             }
-            let t = std::time::Instant::now();
-            let mut again =
-                assemble(true, &panes, &session.shell, (span_w, span_h), mapping.origin().0, &mut *out)?;
-            aims = std::mem::take(&mut again.aims);
-            cv = std::mem::take(&mut again.cv);
-            cv_pane = std::mem::take(&mut again.cv_pane);
-            labels = again.labels.clone();
-            placements = std::mem::take(&mut again.placements);
-            hints = std::mem::take(&mut again.hints);
-            session.shell.redraw(&hints)?;
-            say!(out, "Tab — tier 2 in {:.2} ms, {} targets now", ms(t.elapsed()), hints.len());
-            continue;
+            // Keys arriving at the label overlay. The extension only sends
+            // these under its own key grab, so this is the two grabs having got
+            // out of step — reported rather than acted on.
+            shell::Outcome::KeyDown(k)
+            | shell::Outcome::KeyUp(k)
+            | shell::Outcome::KeyRepeat(k) => {
+                say!(
+                    out,
+                    "unexpected key '{k}' from a key grab that is not this one"
+                );
+                continue;
+            }
+            shell::Outcome::Typed(l) => break (l, false),
+            // §12.3: the label's last key was held, or the ' prefix armed it.
+            // The shell is already holding the keyboard — it handed it over in
+            // the same call rather than dropping it, because a gap where nobody
+            // holds a key that is still down leaks its release into the
+            // application. Everything below is unchanged: §4.5 clears the
+            // *target*, and a target cleared for a click is cleared for a
+            // pointer that is about to sit on it.
+            shell::Outcome::TypedHold(l) => break (l, true),
+            shell::Outcome::Cancelled => {
+                say!(out, "cancelled — nothing clicked");
+                return Ok(());
+            }
+            shell::Outcome::TimedOut => {
+                session.shell.hide().ok();
+                say!(out, "nothing typed — overlay taken down, nothing clicked");
+                return Ok(());
+            }
         }
-        // Keys arriving at the label overlay. The extension only sends
-        // these under its own key grab, so this is the two grabs having got
-        // out of step — reported rather than acted on.
-        shell::Outcome::KeyDown(k) | shell::Outcome::KeyUp(k) | shell::Outcome::KeyRepeat(k) => {
-            say!(out, "unexpected key '{k}' from a key grab that is not this one");
-            continue;
-        }
-        shell::Outcome::Typed(l) => break (l, false),
-        // §12.3: the label's last key was held, or the ' prefix armed it.
-        // The shell is already holding the keyboard — it handed it over in
-        // the same call rather than dropping it, because a gap where nobody
-        // holds a key that is still down leaks its release into the
-        // application. Everything below is unchanged: §4.5 clears the
-        // *target*, and a target cleared for a click is cleared for a
-        // pointer that is about to sit on it.
-        shell::Outcome::TypedHold(l) => break (l, true),
-        shell::Outcome::Cancelled => {
-            say!(out, "cancelled — nothing clicked");
-            return Ok(());
-        }
-        shell::Outcome::TimedOut => {
-            session.shell.hide().ok();
-            say!(out, "nothing typed — overlay taken down, nothing clicked");
-            return Ok(());
-        }
-    }
     };
     let human = typed_at.elapsed();
 
     let Some(index) = labels.target_of(&label) else {
         // The shell only completes labels it was given, so this is muvor and
         // the overlay disagreeing about the label set — a bug, not a miss.
-        return Err(format!("the overlay reported '{label}', which is not a label muvor drew").into());
+        return Err(
+            format!("the overlay reported '{label}', which is not a label muvor drew").into(),
+        );
     };
     let spot = placements[index];
     say!(out);
@@ -2825,10 +3257,17 @@ fn hint(
                 spot.click_x - wx + pane.frame.bounds.x,
                 spot.click_y - wy + pane.frame.bounds.y,
             );
-            say!(out, "target           {} '{}'  at {}  in {}", target.role, target.name,
-                target.bounds, pane.win.wm_class);
+            say!(
+                out,
+                "target           {} '{}'  at {}  in {}",
+                target.role,
+                target.name,
+                target.bounds,
+                pane.win.wm_class
+            );
             if explain {
-                say!(out,
+                say!(
+                    out,
                     "  badge          {:?} of it — the click is the target's centre (§5.1a)",
                     spot.side
                 );
@@ -2837,7 +3276,12 @@ fn hint(
             // --- §4.5: the last place a wrong click can be stopped -------
             let checked = session.det.verify(&pane.frame, &claim)?;
             let v = &checked.value;
-            say!(out, "validate         {:>6.2} ms  {}", checked.ms(), v.verdict.why());
+            say!(
+                out,
+                "validate         {:>6.2} ms  {}",
+                checked.ms(),
+                v.verdict.why()
+            );
             if explain {
                 for (depth, step) in v.chain.iter().enumerate() {
                     say!(out, "  {:width$}{step}", "", width = depth * 2 + 2);
@@ -2846,32 +3290,49 @@ fn hint(
             if !v.verdict.is_ok() {
                 say!(out);
                 say!(out, "REFUSED — nothing was clicked.");
-                say!(out, "A refused click is annoying; a wrong click is unrecoverable (§4.5).");
+                say!(
+                    out,
+                    "A refused click is annoying; a wrong click is unrecoverable (§4.5)."
+                );
                 return Ok(());
             }
             // Window-relative to screen (D13), against this pane's own
-              // origin. The a11y frame's origin is subtracted rather than
-              // assumed to be zero: it is near-zero on every toolkit
-              // measured, and "near" is exactly the assumption that puts a
-              // click two pixels outside a button on the one that is not.
+            // origin. The a11y frame's origin is subtracted rather than
+            // assumed to be zero: it is near-zero on every toolkit
+            // measured, and "near" is exactly the assumption that puts a
+            // click two pixels outside a button on the one that is not.
             let (sx, sy) = (
                 wx + claim.x - pane.frame.bounds.x,
                 wy + claim.y - pane.frame.bounds.y,
             );
-            say!(out,
+            say!(
+                out,
                 "click            {},{} window-relative -> {sx},{sy} screen",
-                claim.x, claim.y
+                claim.x,
+                claim.y
             );
             (sx, sy)
         }
         Aim::Cv(i) => {
             let claim = &cv[i];
-            say!(out, "target           found by the camera, not the tree — at {},{} {}x{}",
-                claim.rect.x, claim.rect.y, claim.rect.w, claim.rect.h);
+            say!(
+                out,
+                "target           found by the camera, not the tree — at {},{} {}x{}",
+                claim.rect.x,
+                claim.rect.y,
+                claim.rect.w,
+                claim.rect.h
+            );
             if explain {
                 say!(out, "  badge          {:?} of it (§5.1a)", spot.side);
-                say!(out, "  no name        a CV target has a rectangle and pixels, and no name;");
-                say!(out, "                 that is the identity §4.5b has to work with");
+                say!(
+                    out,
+                    "  no name        a CV target has a rectangle and pixels, and no name;"
+                );
+                say!(
+                    out,
+                    "                 that is the identity §4.5b has to work with"
+                );
             }
 
             // --- §4.5b: the same rule, through the camera ----------------
@@ -2885,11 +3346,19 @@ fn hint(
             let pane = &panes[cv_pane[i]];
             let verdict =
                 revalidate_cv(&session.shell, &session.det, claim, &pane.win, &pane.above)?;
-            say!(out, "validate         {:>6.2} ms  {}", ms(t.elapsed()), verdict.why());
+            say!(
+                out,
+                "validate         {:>6.2} ms  {}",
+                ms(t.elapsed()),
+                verdict.why()
+            );
             if !verdict.is_ok() {
                 say!(out);
                 say!(out, "REFUSED — nothing was clicked.");
-                say!(out, "A refused click is annoying; a wrong click is unrecoverable (§4.5b).");
+                say!(
+                    out,
+                    "A refused click is annoying; a wrong click is unrecoverable (§4.5b)."
+                );
                 return Ok(());
             }
             // **The capture cost us the keyboard, and this takes it back.**
@@ -2922,7 +3391,10 @@ fn hint(
     if dry_run {
         say!(out, "--dry-run — not injected");
         if held {
-            say!(out, "                 (movement mode would have started here)");
+            say!(
+                out,
+                "                 (movement mode would have started here)"
+            );
         }
         return Ok(());
     }
@@ -2957,7 +3429,11 @@ fn hint(
     }
     let t_click = std::time::Instant::now();
     session.client.click_at(dx, dy, Button::Left)?;
-    say!(out, "injected         {:>6.2} ms  BATCH move+press+release, one token", ms(t_click.elapsed()));
+    say!(
+        out,
+        "injected         {:>6.2} ms  BATCH move+press+release, one token",
+        ms(t_click.elapsed())
+    );
     Ok(())
 }
 
@@ -3036,14 +3512,21 @@ fn motion_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
         client.move_abs(dx, dy)?;
     }
 
-    println!("movement mode   pointer at {},{}  screen {}x{} at {ox:.0},{oy:.0}",
-        start.0, start.1, bounds.w, bounds.h);
+    println!(
+        "movement mode   pointer at {},{}  screen {}x{} at {ox:.0},{oy:.0}",
+        start.0, start.1, bounds.w, bounds.h
+    );
     #[allow(clippy::cast_precision_loss)]
     let hz = 1.0 / params.tick.as_secs_f32();
-    println!("  hjkl          left / down / up / right — {} px a tick, {hz:.0} ticks a second",
-        params.slow_step);
-    println!("  s             held: fast, ramping to {:.1} px a tick ({:.0} px/s)",
-        params.fast_cap, params.fast_cap * hz);
+    println!(
+        "  hjkl          left / down / up / right — {} px a tick, {hz:.0} ticks a second",
+        params.slow_step
+    );
+    println!(
+        "  s             held: fast, ramping to {:.1} px a tick ({:.0} px/s)",
+        params.fast_cap,
+        params.fast_cap * hz
+    );
     println!("  f             the left button itself — tap to click, hold to drag or select");
     println!("  a             the wheel itself — tap to wheel-click, hold and turn with hjkl");
     println!("  d g r         double, triple, right");
@@ -3069,7 +3552,10 @@ fn motion_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     let mut moves = 0u32;
     // `pos` is passed rather than read from the machine, because the
     // machine is being mutated by the caller in the same expression.
-    let apply = |cmds: Vec<Cmd>, pos: (i32, i32), client: &mut Client, moves: &mut u32|
+    let apply = |cmds: Vec<Cmd>,
+                 pos: (i32, i32),
+                 client: &mut Client,
+                 moves: &mut u32|
      -> Result<bool, Box<dyn std::error::Error>> {
         for cmd in cmds {
             match cmd {
@@ -3141,9 +3627,11 @@ fn motion_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
         // machine runs against it — which is the whole point of having built
         // it behind `--keys` first.
         if dry_run {
-            return Err("motion: --dry-run needs --keys; under the grab there is nothing to \n\
+            return Err(
+                "motion: --dry-run needs --keys; under the grab there is nothing to \n\
                         replay and the pointer is the output"
-                .into());
+                    .into(),
+            );
         }
         let mut session = Session::open()?;
         let (dx, dy) = mapping.to_device(start.0, start.1);
@@ -3218,8 +3706,10 @@ fn motion_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
         }
         if drag_since.is_some_and(|t| t.elapsed() > HOLD_SAFE) {
             drag_since = None;
-            println!("  drag held {}s — releasing before uictl's dead-man does (§3.4)",
-                HOLD_SAFE.as_secs());
+            println!(
+                "  drag held {}s — releasing before uictl's dead-man does (§3.4)",
+                HOLD_SAFE.as_secs()
+            );
             let cmds = motion.release_drag();
             let pos = motion.pos();
             apply(cmds, pos, &mut client, &mut moves)?;
@@ -3325,7 +3815,11 @@ fn is_uictl_refusal(e: &(dyn std::error::Error + 'static)) -> bool {
 struct Heartbeats {
     /// The key the keyboard is repeating, when it last said so, and the
     /// interval between its last two repeats once there have been two.
-    owner: Option<(muvor_core::motion::Key, std::time::Instant, Option<std::time::Duration>)>,
+    owner: Option<(
+        muvor_core::motion::Key,
+        std::time::Instant,
+        Option<std::time::Duration>,
+    )>,
 }
 
 impl Heartbeats {
@@ -3425,8 +3919,12 @@ fn movement_mode(
 
     #[allow(clippy::cast_precision_loss)]
     let hz = 1.0 / params.tick.as_secs_f32();
-    say!(out, "movement mode    at {},{} — {hz:.0} Hz; hjkl move, s fast, f click/drag, a wheel (hold + hjkl), d g r, Tab leaves",
-        start.0, start.1);
+    say!(
+        out,
+        "movement mode    at {},{} — {hz:.0} Hz; hjkl move, s fast, f click/drag, a wheel (hold + hjkl), d g r, Tab leaves",
+        start.0,
+        start.1
+    );
 
     let wire = |b: MButton| match b {
         MButton::Left => Button::Left,
@@ -3495,7 +3993,11 @@ fn movement_mode(
             next_tick = now + params.tick;
             // A held key with nothing moving — `f` mid-drag — still has to
             // be checked on (`Heartbeats::is_watching`).
-            if beats.is_watching() { Heartbeats::FLOOR } else { IDLE }
+            if beats.is_watching() {
+                Heartbeats::FLOOR
+            } else {
+                IDLE
+            }
         };
         let ev = match match keys.next(timeout) {
             Ok(o) => o,
@@ -3638,9 +4140,15 @@ fn movement_mode(
         // did: the pointer stopped, every key after it did nothing, and on
         // the hotkey path the error went to a sink. Back off by a tick so
         // the bucket refills, and say so where a hotkey user can find it.
-        if let Err(e) =
-            apply_motion(&cmds, &mut motion, client, mapping, wire, &mut tally, &mut held)
-        {
+        if let Err(e) = apply_motion(
+            &cmds,
+            &mut motion,
+            client,
+            mapping,
+            wire,
+            &mut tally,
+            &mut held,
+        ) {
             if !is_uictl_refusal(e.as_ref()) {
                 failure = Some(e);
                 break 'mode;
@@ -3655,7 +4163,10 @@ fn movement_mode(
                 // different fix (§12.9).
                 eprintln!("muvor: movement mode: {e}");
                 first_refusal = Some(e.to_string());
-                say!(out, "                 uictl refused a frame — backing off one tick");
+                say!(
+                    out,
+                    "                 uictl refused a frame — backing off one tick"
+                );
             }
         }
         if leaving {
@@ -3674,16 +4185,28 @@ fn movement_mode(
             // the §12.9 release below, and it is the one that fires with a
             // button *definitely* down. A refusal here is the rate limiter
             // saying "later", and later is what the exit release is for.
-            if let Err(e) =
-                apply_motion(&cmds, &mut motion, client, mapping, wire, &mut tally, &mut held)
-            {
-                say!(out, "                 drag held 25s — the release was refused: {e}");
+            if let Err(e) = apply_motion(
+                &cmds,
+                &mut motion,
+                client,
+                mapping,
+                wire,
+                &mut tally,
+                &mut held,
+            ) {
+                say!(
+                    out,
+                    "                 drag held 25s — the release was refused: {e}"
+                );
                 if !is_uictl_refusal(e.as_ref()) {
                     failure = Some(e);
                     break 'mode;
                 }
             } else {
-                say!(out, "                 drag held 25s — released before uictl's dead-man");
+                say!(
+                    out,
+                    "                 drag held 25s — released before uictl's dead-man"
+                );
             }
         }
     }
@@ -3698,7 +4221,15 @@ fn movement_mode(
     // is the one worth reporting.
     let cmds = motion.leave();
     if !cmds.is_empty() {
-        let _ = apply_motion(&cmds, &mut motion, client, mapping, wire, &mut tally, &mut held);
+        let _ = apply_motion(
+            &cmds,
+            &mut motion,
+            client,
+            mapping,
+            wire,
+            &mut tally,
+            &mut held,
+        );
     }
     // **And again, against what uictl thinks rather than what `Motion`
     // thinks.** `leave` releases only what the machine still calls a drag,
@@ -3731,15 +4262,23 @@ fn movement_mode(
 
     shell.hide().ok();
     let (x, y) = motion.pos();
-    say!(out, "                 {} move(s), {} click(s), {} notch(es), pointer at {x},{y}",
-        tally.moves, tally.clicks, tally.scrolls);
+    say!(
+        out,
+        "                 {} move(s), {} click(s), {} notch(es), pointer at {x},{y}",
+        tally.moves,
+        tally.clicks,
+        tally.scrolls
+    );
     // Enough of a sweep to divide by: a two-frame nudge says nothing about a
     // cadence and would report wild numbers for no reason.
     let asked = 1.0 / params.tick.as_secs_f64();
     if tally.moves >= 10 && ticking_for > std::time::Duration::from_millis(200) {
         let got = f64::from(tally.moves) / ticking_for.as_secs_f64();
-        say!(out, "                 tick ran at {got:.0} Hz over {:.1}s of held keys (asked {asked:.0})",
-            ticking_for.as_secs_f64());
+        say!(
+            out,
+            "                 tick ran at {got:.0} Hz over {:.1}s of held keys (asked {asked:.0})",
+            ticking_for.as_secs_f64()
+        );
         // The hotkey path writes `out` to a sink, and a tick running at half
         // the rate it was costed at is exactly the fault §12.5 could not see
         // for a fortnight. 80% is the bar: below it the pointer is stepping.
@@ -3764,7 +4303,10 @@ fn movement_mode(
             "muvor: movement mode repaired {repaired} lost key release(s) — the overlay was              not holding the keyboard for part of the mode (§12.16). {} move(s), {} click(s).",
             tally.moves, tally.clicks
         );
-        say!(out, "                 {repaired} lost key release(s) repaired (§12.16)");
+        say!(
+            out,
+            "                 {repaired} lost key release(s) repaired (§12.16)"
+        );
     }
     // The hotkey path writes `out` to `io::sink()`, so this is the only line
     // that can reach a person who never opened a terminal — which is why it
@@ -3923,15 +4465,23 @@ mod tests {
         /// rather than sleeping for it.
         fn beating(k: Key, gap: Duration, ago: Duration) -> Heartbeats {
             let now = Instant::now();
-            Heartbeats { owner: Some((k, now - ago, Some(gap))) }
+            Heartbeats {
+                owner: Some((k, now - ago, Some(gap))),
+            }
         }
 
         #[test]
         fn a_key_that_never_repeated_is_never_watched() {
             let mut h = Heartbeats::default();
             h.released(Key::LeftButton);
-            assert!(h.silent().is_none(), "its release is still owed and still expected");
-            assert!(!h.is_watching(), "and the mode goes back to sleeping on the idle deadline");
+            assert!(
+                h.silent().is_none(),
+                "its release is still owed and still expected"
+            );
+            assert!(
+                !h.is_watching(),
+                "and the mode goes back to sleeping on the idle deadline"
+            );
         }
 
         /// `f` held with no direction is a drag, and a drag wants no tick.
@@ -3944,24 +4494,37 @@ mod tests {
             h.beat(Key::LeftButton);
             assert!(h.is_watching());
             // And once it has been reported the mode can be abandoned again.
-            let mut h = beating(Key::LeftButton, Duration::from_millis(40),
-                                Duration::from_millis(400));
+            let mut h = beating(
+                Key::LeftButton,
+                Duration::from_millis(40),
+                Duration::from_millis(400),
+            );
             assert_eq!(h.silent(), Some(Key::LeftButton));
             assert!(!h.is_watching());
         }
 
         #[test]
         fn a_key_still_repeating_is_still_down() {
-            let mut h = beating(Key::Move(Dir::Right), Duration::from_millis(40),
-                                Duration::from_millis(40));
+            let mut h = beating(
+                Key::Move(Dir::Right),
+                Duration::from_millis(40),
+                Duration::from_millis(40),
+            );
             assert!(h.silent().is_none());
         }
 
         #[test]
         fn a_key_that_stopped_repeating_came_up() {
-            let mut h = beating(Key::LeftButton, Duration::from_millis(40),
-                                Duration::from_millis(400));
-            assert_eq!(h.silent(), Some(Key::LeftButton), "and a drag does not outlive the mode");
+            let mut h = beating(
+                Key::LeftButton,
+                Duration::from_millis(40),
+                Duration::from_millis(400),
+            );
+            assert_eq!(
+                h.silent(),
+                Some(Key::LeftButton),
+                "and a drag does not outlive the mode"
+            );
             assert!(h.silent().is_none(), "reported once, not on every tick");
         }
 
@@ -3974,7 +4537,10 @@ mod tests {
         fn the_deadline_is_the_keyboards_own_cadence() {
             let slow = Duration::from_millis(500);
             let mut h = beating(Key::Move(Dir::Up), slow, Duration::from_millis(900));
-            assert!(h.silent().is_none(), "under two intervals of a slow keyboard");
+            assert!(
+                h.silent().is_none(),
+                "under two intervals of a slow keyboard"
+            );
             let mut h = beating(Key::Move(Dir::Up), slow, Duration::from_millis(2600));
             assert_eq!(h.silent(), Some(Key::Move(Dir::Up)));
         }
@@ -3985,18 +4551,28 @@ mod tests {
         #[test]
         fn an_unmeasured_cadence_waits_the_ceiling_out() {
             let now = Instant::now();
-            let mut h = Heartbeats { owner: Some((Key::Fast, now - Duration::from_secs(1), None)) };
+            let mut h = Heartbeats {
+                owner: Some((Key::Fast, now - Duration::from_secs(1), None)),
+            };
             assert!(h.silent().is_none());
-            let mut h = Heartbeats { owner: Some((Key::Fast, now - Duration::from_secs(4), None)) };
+            let mut h = Heartbeats {
+                owner: Some((Key::Fast, now - Duration::from_secs(4), None)),
+            };
             assert_eq!(h.silent(), Some(Key::Fast));
         }
 
         #[test]
         fn a_hand_releasing_the_key_starts_it_over() {
-            let mut h = beating(Key::LeftButton, Duration::from_millis(40),
-                                Duration::from_millis(400));
+            let mut h = beating(
+                Key::LeftButton,
+                Duration::from_millis(40),
+                Duration::from_millis(400),
+            );
             h.released(Key::LeftButton);
-            assert!(h.silent().is_none(), "the witnessed event is the one that counts");
+            assert!(
+                h.silent().is_none(),
+                "the witnessed event is the one that counts"
+            );
         }
 
         /// ---- §12.17: a keyboard repeats the key pressed last -----------
@@ -4008,14 +4584,23 @@ mod tests {
         /// scroll, and `j` went back to moving the pointer.
         #[test]
         fn a_new_press_takes_the_repeat_and_the_old_key_is_not_declared_up() {
-            let mut h = beating(Key::Wheel, Duration::from_millis(40),
-                                Duration::from_millis(40));
+            let mut h = beating(
+                Key::Wheel,
+                Duration::from_millis(40),
+                Duration::from_millis(40),
+            );
             h.pressed(Key::Move(Dir::Down));
-            assert!(!h.is_watching(), "nothing is repeating yet, so nothing is being judged");
+            assert!(
+                !h.is_watching(),
+                "nothing is repeating yet, so nothing is being judged"
+            );
             // Even long past `a`'s deadline: it is not the repeat owner, so
             // its silence is not evidence.
             std::thread::sleep(Duration::from_millis(1));
-            assert!(h.silent().is_none(), "`a` is still held and nothing says otherwise");
+            assert!(
+                h.silent().is_none(),
+                "`a` is still held and nothing says otherwise"
+            );
         }
 
         /// And the key that took the repeat is watched in its place, so the
@@ -4027,8 +4612,11 @@ mod tests {
             h.pressed(Key::Move(Dir::Down));
             h.beat(Key::Move(Dir::Down));
             assert_eq!(h.owner.expect("watched").0, Key::Move(Dir::Down));
-            let mut h = beating(Key::Move(Dir::Down), Duration::from_millis(40),
-                                Duration::from_millis(400));
+            let mut h = beating(
+                Key::Move(Dir::Down),
+                Duration::from_millis(40),
+                Duration::from_millis(400),
+            );
             assert_eq!(h.silent(), Some(Key::Move(Dir::Down)));
         }
 
@@ -4040,8 +4628,15 @@ mod tests {
             let mut h = Heartbeats::default();
             h.beat(Key::Move(Dir::Left));
             h.beat(Key::Fast);
-            assert_eq!(h.owner.expect("watched").0, Key::Fast, "the newest repeat owns the slot");
-            assert!(h.owner.expect("watched").2.is_none(), "a different key has no cadence yet");
+            assert_eq!(
+                h.owner.expect("watched").0,
+                Key::Fast,
+                "the newest repeat owns the slot"
+            );
+            assert!(
+                h.owner.expect("watched").2.is_none(),
+                "a different key has no cadence yet"
+            );
             h.beat(Key::Fast);
             assert!(
                 h.owner.expect("watched").2.is_some(),
@@ -4053,8 +4648,11 @@ mod tests {
         /// that is actually repeating.
         #[test]
         fn releasing_another_key_leaves_the_repeat_owner_watched() {
-            let mut h = beating(Key::Move(Dir::Right), Duration::from_millis(40),
-                                Duration::from_millis(400));
+            let mut h = beating(
+                Key::Move(Dir::Right),
+                Duration::from_millis(40),
+                Duration::from_millis(400),
+            );
             h.released(Key::Wheel);
             assert_eq!(h.silent(), Some(Key::Move(Dir::Right)));
         }
@@ -4082,15 +4680,27 @@ mod tests {
     #[test]
     fn a_maximized_window_does_not_look_like_a_new_monitor() {
         let m = geom::assumed(1920, 1080, 32767);
-        assert!(!outgrew(&m, &win(0, 32, 1920, 1048)), "flush with the bottom edge");
-        assert!(!outgrew(&m, &win(0, 0, 1920, 1080)), "flush with every edge");
+        assert!(
+            !outgrew(&m, &win(0, 32, 1920, 1048)),
+            "flush with the bottom edge"
+        );
+        assert!(
+            !outgrew(&m, &win(0, 0, 1920, 1080)),
+            "flush with every edge"
+        );
     }
 
     #[test]
     fn a_window_on_a_monitor_that_was_not_there_does() {
         let m = geom::assumed(1920, 1080, 32767);
-        assert!(outgrew(&m, &win(1920, 0, 1920, 1080)), "a second screen to the right");
-        assert!(outgrew(&m, &win(0, 1080, 1920, 1080)), "a second screen below");
+        assert!(
+            outgrew(&m, &win(1920, 0, 1920, 1080)),
+            "a second screen to the right"
+        );
+        assert!(
+            outgrew(&m, &win(0, 1080, 1920, 1080)),
+            "a second screen below"
+        );
     }
 
     /// A window a few pixels over is a rounding artefact or a shadow, not a
@@ -4099,6 +4709,9 @@ mod tests {
     fn a_few_pixels_over_is_not_a_display_change() {
         let m = geom::assumed(1920, 1080, 32767);
         assert!(!outgrew(&m, &win(0, 0, 1924, 1080)));
-        assert!(outgrew(&m, &win(0, 0, 1940, 1080)), "but a real overhang is");
+        assert!(
+            outgrew(&m, &win(0, 0, 1940, 1080)),
+            "but a real overhang is"
+        );
     }
 }

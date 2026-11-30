@@ -26,15 +26,15 @@ use atspi::proxy::accessible::{AccessibleProxy, ObjectRefExt};
 use atspi::proxy::cache::CacheProxy;
 use atspi::zbus::names::UniqueName;
 use atspi::zbus::zvariant::ObjectPath;
-use atspi::{zbus, AccessibilityConnection, ObjectRef, ObjectRefOwned, Role};
+use atspi::{AccessibilityConnection, ObjectRef, ObjectRefOwned, Role, zbus};
 
-use crate::bus::{call, extents, Shared};
+use crate::Error;
+use crate::bus::{Shared, call, extents};
 use crate::filter::{self, Reject};
 use crate::mirror::{AppTree, Node, WarmSource};
 use crate::pipeline::join_all;
 use crate::rule;
 use crate::target::{Frame, Provenance, Target, WindowRect};
-use crate::Error;
 
 /// Guard against a pathological application, and **not** the primary
 /// mechanism — §4.2 is the primary mechanism. A window that really has more
@@ -138,7 +138,7 @@ pub(crate) async fn scan(
                 return Err(Error::Bus(format!(
                     "no warm tree for {} — activate the window, or drop --via mirror",
                     frame.bus_name
-                )))
+                )));
             }
             None => {
                 let (prov, cands, examined, cut) = probe_live(conn, mirror, frame).await?;
@@ -146,19 +146,29 @@ pub(crate) async fn scan(
                 (prov, cands, examined)
             }
         },
-        Some(Provenance::Collection) => {
-            (Provenance::Collection, collection_path(conn, frame).await?, None)
-        }
+        Some(Provenance::Collection) => (
+            Provenance::Collection,
+            collection_path(conn, frame).await?,
+            None,
+        ),
         Some(Provenance::Cache) => {
             let tree = cache_tree(conn, &frame.bus_name).await?;
             let n = tree.len();
-            (Provenance::Cache, candidates_of(&tree, &frame.bus_name, &frame.path), Some(n))
+            (
+                Provenance::Cache,
+                candidates_of(&tree, &frame.bus_name, &frame.path),
+                Some(n),
+            )
         }
         Some(Provenance::Walk) => {
             let tree = walk_tree(conn, frame).await?;
             let n = tree.len();
             walk_cut = tree.truncated;
-            (Provenance::Walk, candidates_of(&tree, &frame.bus_name, &frame.path), Some(n))
+            (
+                Provenance::Walk,
+                candidates_of(&tree, &frame.bus_name, &frame.path),
+                Some(n),
+            )
         }
     };
     let select = t0.elapsed();
@@ -205,22 +215,36 @@ async fn probe_live(
     mirror: &Shared,
     frame: &Frame,
 ) -> Result<(Provenance, Vec<Candidate>, Option<usize>, bool), Error> {
-    let known = mirror.lock().expect("mirror mutex").collection_capable(&frame.bus_name);
+    let known = mirror
+        .lock()
+        .expect("mirror mutex")
+        .collection_capable(&frame.bus_name);
     if known != Some(false) {
         match collection_path(conn, frame).await {
             Ok(c) => {
-                mirror.lock().expect("mirror mutex").note_collection(&frame.bus_name, true);
+                mirror
+                    .lock()
+                    .expect("mirror mutex")
+                    .note_collection(&frame.bus_name, true);
                 return Ok((Provenance::Collection, c, None, false));
             }
             Err(_) => {
-                mirror.lock().expect("mirror mutex").note_collection(&frame.bus_name, false);
+                mirror
+                    .lock()
+                    .expect("mirror mutex")
+                    .note_collection(&frame.bus_name, false);
             }
         }
     }
     let tree = walk_tree(conn, frame).await?;
     let n = tree.len();
     let cut = tree.truncated;
-    Ok((Provenance::Walk, candidates_of(&tree, &frame.bus_name, &frame.path), Some(n), cut))
+    Ok((
+        Provenance::Walk,
+        candidates_of(&tree, &frame.bus_name, &frame.path),
+        Some(n),
+        cut,
+    ))
 }
 
 /// A map lookup, which is the entire point of §4.2-iii.
@@ -310,7 +334,11 @@ async fn collection_path(
 
     Ok(matches
         .into_iter()
-        .map(|obj| Candidate { obj, role: None, name: None })
+        .map(|obj| Candidate {
+            obj,
+            role: None,
+            name: None,
+        })
         .collect())
 }
 
@@ -362,13 +390,28 @@ pub(crate) async fn walk_tree(
         // node-at-a-time walk of Nautilus costs 153 ms; this is the same
         // number of round trips arranged so they overlap, which is the
         // fairest version of the thing being compared against.
-        let described = join_all(level.iter().map(|(o, _)| describe_walked(dbus, o)).collect()).await;
+        let described = join_all(
+            level
+                .iter()
+                .map(|(o, _)| describe_walked(dbus, o))
+                .collect(),
+        )
+        .await;
 
         let mut next = Vec::new();
         for ((obj, parent), described) in level.into_iter().zip(described) {
-            let Some((node, children)) = described else { continue };
+            let Some((node, children)) = described else {
+                continue;
+            };
             let path = obj.path_as_str().to_owned();
-            let node = Node { parent: if parent.is_empty() { node.parent } else { parent }, ..node };
+            let node = Node {
+                parent: if parent.is_empty() {
+                    node.parent
+                } else {
+                    parent
+                },
+                ..node
+            };
             tree.insert(path.clone(), node);
             next.extend(children.into_iter().map(|c| (c, path.clone())));
         }
@@ -385,7 +428,9 @@ async fn describe_walked(dbus: &zbus::Connection, obj: &ObjectRefOwned) -> Walke
     let name = call("walk name", proxy.name()).await.unwrap_or_default();
     let states = call("walk states", proxy.get_state()).await.ok()?;
     let ifaces = call("walk interfaces", proxy.get_interfaces()).await.ok()?;
-    let children = call("walk children", proxy.get_children()).await.unwrap_or_default();
+    let children = call("walk children", proxy.get_children())
+        .await
+        .unwrap_or_default();
     Some((
         Node {
             parent: String::new(),
@@ -441,9 +486,16 @@ pub(crate) async fn warm(
     // something already fast enough — and would cost a 164 ms walk per
     // activation to build.
     let capable = has_collection(conn, &frame).await;
-    mirror.lock().expect("mirror mutex").note_collection(bus_name, capable);
+    mirror
+        .lock()
+        .expect("mirror mutex")
+        .note_collection(bus_name, capable);
     if capable {
-        return Ok(Warmth { source: WarmSource::Live, nodes: 0, in_window: 0 });
+        return Ok(Warmth {
+            source: WarmSource::Live,
+            nodes: 0,
+            in_window: 0,
+        });
     }
 
     // **The walk, and only the walk** (§4.2-ii-c … -e). `GetItems` is one
@@ -465,7 +517,10 @@ pub(crate) async fn warm(
         nodes: tree.len(),
         in_window: tree.candidates(frame_path).len(),
     };
-    mirror.lock().expect("mirror mutex").put(bus_name.to_owned(), tree);
+    mirror
+        .lock()
+        .expect("mirror mutex")
+        .put(bus_name.to_owned(), tree);
     Ok(warmth)
 }
 
@@ -484,7 +539,9 @@ pub(crate) async fn warm_app(
 /// One round trip, asking for at most one match — the cheapest true answer
 /// to "is this GTK4".
 async fn has_collection(conn: &AccessibilityConnection, frame: &Frame) -> bool {
-    let Ok(path) = ObjectPath::try_from(frame.path.as_str()) else { return false };
+    let Ok(path) = ObjectPath::try_from(frame.path.as_str()) else {
+        return false;
+    };
     let body = (rule::actionable(), rule::SORT_CANONICAL, 1i32, true);
     call(
         "Collection probe",
@@ -521,8 +578,13 @@ async fn resolve(
 ) -> (Vec<Target>, Vec<Rejected>) {
     let dbus = conn.connection();
     let clip = frame.clip();
-    let resolved =
-        join_all(candidates.iter().map(|c| resolve_one(dbus, c, metadata)).collect()).await;
+    let resolved = join_all(
+        candidates
+            .iter()
+            .map(|c| resolve_one(dbus, c, metadata))
+            .collect(),
+    )
+    .await;
 
     let mut targets: Vec<Target> = Vec::new();
     let mut rejects = Vec::new();
@@ -546,7 +608,12 @@ async fn resolve(
                 bus_name: c.obj.name_as_str().unwrap_or_default().to_owned(),
                 path,
             }),
-            Err(why) => rejects.push(Rejected { role, name, path, why }),
+            Err(why) => rejects.push(Rejected {
+                role,
+                name,
+                path,
+                why,
+            }),
         }
     }
     dedupe(&mut targets, &mut rejects);
@@ -560,7 +627,10 @@ async fn resolve(
 fn dedupe(targets: &mut Vec<Target>, rejects: &mut Vec<Rejected>) {
     let mut kept: Vec<Target> = Vec::with_capacity(targets.len());
     for t in targets.drain(..) {
-        match kept.iter().position(|k| filter::same_spot(k.bounds, t.bounds)) {
+        match kept
+            .iter()
+            .position(|k| filter::same_spot(k.bounds, t.bounds))
+        {
             None => kept.push(t),
             Some(i) => {
                 let incumbent = &kept[i];
@@ -569,7 +639,11 @@ fn dedupe(targets: &mut Vec<Target>, rejects: &mut Vec<Rejected>) {
                     (incumbent.bounds, incumbent.role, &incumbent.path),
                 )
                 .is_lt();
-                let loser = if challenger_wins { std::mem::replace(&mut kept[i], t) } else { t };
+                let loser = if challenger_wins {
+                    std::mem::replace(&mut kept[i], t)
+                } else {
+                    t
+                };
                 rejects.push(Rejected {
                     role: loser.role,
                     name: loser.name,

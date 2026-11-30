@@ -177,8 +177,10 @@ fn merge_bands(bs: &[(usize, usize)]) -> Vec<(usize, usize)> {
     if bs.len() < 3 {
         return bs.to_vec();
     }
-    let mut gaps: Vec<f32> =
-        bs.windows(2).map(|p| (p[1].0.saturating_sub(p[0].1)) as f32).collect();
+    let mut gaps: Vec<f32> = bs
+        .windows(2)
+        .map(|p| (p[1].0.saturating_sub(p[0].1)) as f32)
+        .collect();
     gaps.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let mut best = (0.0f32, 0usize);
     for k in 0..gaps.len() - 1 {
@@ -194,7 +196,9 @@ fn merge_bands(bs: &[(usize, usize)]) -> Vec<(usize, usize)> {
 
     let mut out = vec![bs[0]];
     for &(a, b) in &bs[1..] {
-        let last = out.last_mut().unwrap_or_else(|| unreachable!("seeded above"));
+        let last = out
+            .last_mut()
+            .unwrap_or_else(|| unreachable!("seeded above"));
         if ((a.saturating_sub(last.1)) as f32) < threshold {
             last.1 = b;
         } else {
@@ -222,7 +226,11 @@ impl Default for Params {
     /// these is a pixel count and every pixel count is a scale assumption:
     /// see [`Params::for_scale`].
     fn default() -> Self {
-        Self { min_gap: 12, min_run: 8, min_fill: 0.02 }
+        Self {
+            min_gap: 12,
+            min_run: 8,
+            min_fill: 0.02,
+        }
     }
 }
 
@@ -261,7 +269,10 @@ pub fn grid(luma: &[u8], stride: usize, block: Rect, origin: (i32, i32), p: Para
     if bw < 3 || bh < 3 {
         return Vec::new();
     }
-    let (ox, oy) = ((block.x - origin.0).max(0) as usize, (block.y - origin.1).max(0) as usize);
+    let (ox, oy) = (
+        (block.x - origin.0).max(0) as usize,
+        (block.y - origin.1).max(0) as usize,
+    );
 
     // Sobel magnitude, then a threshold that adapts to the region rather
     // than to a constant: a dark terminal and a light file manager have
@@ -471,13 +482,24 @@ mod tests {
     #[test]
     fn grid_finds_every_item_of_a_synthetic_grid() {
         let (buf, w, h) = synthetic_grid(5, 4);
-        let got = grid(&buf, w, Rect::new(0, 0, w as i32, h as i32), (0, 0), Params::default());
-        assert_eq!(got.len(), 20, "5x4 squares should give 20 cells, got {got:?}");
+        let got = grid(
+            &buf,
+            w,
+            Rect::new(0, 0, w as i32, h as i32),
+            (0, 0),
+            Params::default(),
+        );
+        assert_eq!(
+            got.len(),
+            20,
+            "5x4 squares should give 20 cells, got {got:?}"
+        );
         // Every cell's centre must land inside a painted square.
         for r in &got {
             let (cx, cy) = r.centre();
             assert_eq!(
-                buf[cy as usize * w + cx as usize], 255,
+                buf[cy as usize * w + cx as usize],
+                255,
                 "centre {cx},{cy} landed off the square"
             );
         }
@@ -507,8 +529,18 @@ mod tests {
     fn grid_returns_one_cell_when_there_is_no_grid() {
         let (w, h) = (200usize, 120usize);
         let buf = dense_texture(w, h);
-        let got = grid(&buf, w, Rect::new(0, 0, w as i32, h as i32), (0, 0), Params::default());
-        assert_eq!(got.len(), 1, "a region with no gaps is one target (D11), got {got:?}");
+        let got = grid(
+            &buf,
+            w,
+            Rect::new(0, 0, w as i32, h as i32),
+            (0, 0),
+            Params::default(),
+        );
+        assert_eq!(
+            got.len(),
+            1,
+            "a region with no gaps is one target (D11), got {got:?}"
+        );
     }
 
     #[test]
@@ -524,7 +556,13 @@ mod tests {
                 buf[y * w + x] = if (x + y) % 2 == 0 { 0 } else { 255 };
             }
         }
-        let got = grid(&buf, w, Rect::new(0, 0, w as i32, h as i32), (0, 0), Params::default());
+        let got = grid(
+            &buf,
+            w,
+            Rect::new(0, 0, w as i32, h as i32),
+            (0, 0),
+            Params::default(),
+        );
         assert!(got.is_empty(), "expected an honest nothing, got {got:?}");
     }
 
@@ -553,8 +591,13 @@ mod tests {
     #[test]
     fn targets_in_reports_a_real_grid_as_a_grid() {
         let (buf, w, h) = synthetic_grid(5, 4);
-        let (got, found) =
-            targets_in(&buf, w, Rect::new(0, 0, w as i32, h as i32), (0, 0), Params::default());
+        let (got, found) = targets_in(
+            &buf,
+            w,
+            Rect::new(0, 0, w as i32, h as i32),
+            (0, 0),
+            Params::default(),
+        );
         assert_eq!(found, Found::Grid(20));
         assert_eq!(got.len(), 20);
         assert!(h > 0);
@@ -563,8 +606,17 @@ mod tests {
     #[test]
     fn grid_returns_nothing_for_a_blank_region() {
         let buf = vec![17u8; 100 * 100];
-        let got = grid(&buf, 100, Rect::new(0, 0, 100, 100), (0, 0), Params::default());
-        assert!(got.is_empty(), "a flat region has nothing to click, got {got:?}");
+        let got = grid(
+            &buf,
+            100,
+            Rect::new(0, 0, 100, 100),
+            (0, 0),
+            Params::default(),
+        );
+        assert!(
+            got.is_empty(),
+            "a flat region has nothing to click, got {got:?}"
+        );
     }
 
     #[test]
@@ -575,7 +627,10 @@ mod tests {
         let got = grid(&buf, w, block, origin, Params::default());
         assert_eq!(got.len(), 4);
         for r in &got {
-            assert!(r.x >= origin.0 && r.y >= origin.1, "{r:?} is not in screen space");
+            assert!(
+                r.x >= origin.0 && r.y >= origin.1,
+                "{r:?} is not in screen space"
+            );
         }
         assert!(h > 0);
     }
@@ -681,8 +736,10 @@ impl Verdict {
             Self::Ok => "still there, and still looks the same",
             Self::Gone => "nothing is detected under the click point any more",
             Self::Moved => "an item is there but not where it was — the view moved",
-            Self::Changed => "the rectangle is the same and the pixels are not — \
-                              the slot now holds something else",
+            Self::Changed => {
+                "the rectangle is the same and the pixels are not — \
+                              the slot now holds something else"
+            }
         }
     }
 }
@@ -804,7 +861,10 @@ mod revalidation {
         let buf = patched(w, h, r, 240);
         let c = claim_at(r, &buf, w);
         let scrolled = Rect::new(20, 45, 60, 60);
-        assert!(contains(scrolled, c.click), "the test needs the point still inside");
+        assert!(
+            contains(scrolled, c.click),
+            "the test needs the point still inside"
+        );
         assert!(iou(scrolled, r) < MIN_IOU);
         assert_eq!(revalidate(&c, &[scrolled], &buf, w, (0, 0)), Verdict::Moved);
     }
@@ -834,8 +894,15 @@ mod revalidation {
         let r = Rect::new(20, 20, 60, 60);
         let moved = Rect::new(22, 22, 60, 60);
         let buf = patched(w, h, moved, 240);
-        let c = Claim { rect: r, click: r.centre(), print: Fingerprint::of(&buf, w, moved, (0, 0)) };
-        assert!(iou(moved, r) > MIN_IOU, "2px should be well inside tolerance");
+        let c = Claim {
+            rect: r,
+            click: r.centre(),
+            print: Fingerprint::of(&buf, w, moved, (0, 0)),
+        };
+        assert!(
+            iou(moved, r) > MIN_IOU,
+            "2px should be well inside tolerance"
+        );
         assert_eq!(revalidate(&c, &[moved], &buf, w, (0, 0)), Verdict::Ok);
     }
 
@@ -875,7 +942,10 @@ mod revalidation {
         }
         let r = Rect::new(0, 0, w as i32, h as i32);
         let d = Fingerprint::of(&a, w, r, (0, 0)).distance(&Fingerprint::of(&b, w, r, (0, 0)));
-        assert!(d > MAX_DRIFT, "a moved stripe must read as different, got {d}");
+        assert!(
+            d > MAX_DRIFT,
+            "a moved stripe must read as different, got {d}"
+        );
     }
 
     #[test]

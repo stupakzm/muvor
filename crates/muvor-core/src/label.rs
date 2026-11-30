@@ -61,12 +61,12 @@ pub const HOME_ROW: &str = "asdfghjkl;";
 /// Order within each row is left to right, matching the columns' own
 /// left-to-right order — one direction in the product, not one per axis.
 pub const RANK_ROWS: &str = concat!(
-    "asdfghjkl;",  // middle, unshifted — where the hand already is
-    "qwertyuiop",  // top
-    "zxcvbnm,./",  // bottom
-    "ASDFGHJKL:",  // middle, shifted
-    "QWERTYUIOP",  // top, shifted
-    "ZXCVBNM<>?",  // bottom, shifted
+    "asdfghjkl;", // middle, unshifted — where the hand already is
+    "qwertyuiop", // top
+    "zxcvbnm,./", // bottom
+    "ASDFGHJKL:", // middle, shifted
+    "QWERTYUIOP", // top, shifted
+    "ZXCVBNM<>?", // bottom, shifted
 );
 
 /// Labels are always **at least** this long.
@@ -251,7 +251,13 @@ impl Labels {
         let len = alphabet.label_len(order.len());
         let labels = (0..order.len()).map(|i| alphabet.nth(i, len)).collect();
         let ranks = alphabet.clone();
-        Self { alphabet, ranks, len, labels, order }
+        Self {
+            alphabet,
+            ranks,
+            len,
+            labels,
+            order,
+        }
     }
 
     /// Assign labels by **screen column** (D5, §5.3b).
@@ -309,12 +315,21 @@ impl Labels {
                 order.push(target);
             }
         }
-        Self { alphabet, ranks, len: 1 + tail, labels, order }
+        Self {
+            alphabet,
+            ranks,
+            len: 1 + tail,
+            labels,
+            order,
+        }
     }
 
     /// Every label with the target index it points at, in reading order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, usize)> {
-        self.labels.iter().map(String::as_str).zip(self.order.iter().copied())
+        self.labels
+            .iter()
+            .map(String::as_str)
+            .zip(self.order.iter().copied())
     }
 
     pub fn len(&self) -> usize {
@@ -342,17 +357,27 @@ impl Labels {
 
     /// The label for a target index, if it has one.
     pub fn label_of(&self, target: usize) -> Option<&str> {
-        self.order.iter().position(|&t| t == target).map(|slot| self.labels[slot].as_str())
+        self.order
+            .iter()
+            .position(|&t| t == target)
+            .map(|slot| self.labels[slot].as_str())
     }
 
     /// The target a complete label points at.
     pub fn target_of(&self, label: &str) -> Option<usize> {
-        self.labels.iter().position(|l| l == label).map(|slot| self.order[slot])
+        self.labels
+            .iter()
+            .position(|l| l == label)
+            .map(|slot| self.order[slot])
     }
 
     /// Start typing.
     pub fn typing(&self) -> Typing<'_> {
-        Typing { labels: self, typed: String::with_capacity(self.len), matches: self.len() }
+        Typing {
+            labels: self,
+            typed: String::with_capacity(self.len),
+            matches: self.len(),
+        }
     }
 }
 
@@ -397,7 +422,9 @@ impl Typing<'_> {
     /// keeps drawing after each keystroke.
     pub fn candidates(&self) -> impl Iterator<Item = (&str, usize)> {
         let typed = self.typed.clone();
-        self.labels.iter().filter(move |(l, _)| l.starts_with(&typed))
+        self.labels
+            .iter()
+            .filter(move |(l, _)| l.starts_with(&typed))
     }
 
     /// Feed one key.
@@ -416,7 +443,12 @@ impl Typing<'_> {
         // pointer chasing. If a label set ever gets big enough for this to
         // matter, the shape of the data (fixed-length, dense, in order) makes
         // it a range lookup rather than a rewrite.
-        let matches = self.labels.labels.iter().filter(|l| l.starts_with(&candidate)).count();
+        let matches = self
+            .labels
+            .labels
+            .iter()
+            .filter(|l| l.starts_with(&candidate))
+            .count();
         if matches == 0 {
             return Progress::Miss;
         }
@@ -439,7 +471,9 @@ impl Typing<'_> {
     pub fn backspace(&mut self) -> Progress {
         self.typed.pop();
         self.matches = self.candidates().count();
-        Progress::Pending { matches: self.matches }
+        Progress::Pending {
+            matches: self.matches,
+        }
     }
 
     pub fn reset(&mut self) {
@@ -459,10 +493,27 @@ mod tests {
     #[test]
     fn reading_order_is_rows_then_columns() {
         // Two rows of three, given in scrambled order.
-        let p = points(&[(300, 100), (100, 10), (300, 10), (100, 100), (200, 10), (200, 100)]);
+        let p = points(&[
+            (300, 100),
+            (100, 10),
+            (300, 10),
+            (100, 100),
+            (200, 10),
+            (200, 100),
+        ]);
         let order = reading_order(&p);
         let xs: Vec<(i32, i32)> = order.iter().map(|&i| (p[i].x, p[i].y)).collect();
-        assert_eq!(xs, vec![(100, 10), (200, 10), (300, 10), (100, 100), (200, 100), (300, 100)]);
+        assert_eq!(
+            xs,
+            vec![
+                (100, 10),
+                (200, 10),
+                (300, 10),
+                (100, 100),
+                (200, 100),
+                (300, 100)
+            ]
+        );
     }
 
     /// gnome-terminal's four header buttons sit at y=0, y=0, y=0 and y=8.
@@ -480,7 +531,11 @@ mod tests {
     fn rows_further_apart_than_the_band_stay_separate() {
         let p = points(&[(500, 0), (10, ROW_BAND + 1)]);
         let order = reading_order(&p);
-        assert_eq!(order, vec![0, 1], "the lower-left target must not jump ahead of the upper-right one");
+        assert_eq!(
+            order,
+            vec![0, 1],
+            "the lower-left target must not jump ahead of the upper-right one"
+        );
     }
 
     /// M3's exit criterion: the same tree gives the same labels. Feeding the
@@ -512,12 +567,12 @@ mod tests {
     fn columns_name_where_a_target_is() {
         // centres of: New Tab, Find, Menu, Close, and the two page tabs
         let p = [
-            Point::new(24, 23),    // 6,0 36x46
-            Point::new(1807, 23),  // 1789,0 36x46
-            Point::new(1849, 23),  // 1831,0 36x46
-            Point::new(1897, 23),  // 1880,8 34x30
-            Point::new(471, 67),   // 379,50 184x34
-            Point::new(1405, 67),  // 1205,50 400x34
+            Point::new(24, 23),   // 6,0 36x46
+            Point::new(1807, 23), // 1789,0 36x46
+            Point::new(1849, 23), // 1831,0 36x46
+            Point::new(1897, 23), // 1880,8 34x30
+            Point::new(471, 67),  // 379,50 184x34
+            Point::new(1405, 67), // 1205,50 400x34
         ];
         let l = Labels::in_columns(Alphabet::default(), Alphabet::ranks(), &p, 0, 1920);
 
@@ -542,7 +597,11 @@ mod tests {
         // The new target appears *between* the two, on the same row — the
         // case reading order is most sensitive to.
         let before = [Point::new(24, 23), Point::new(1849, 23)];
-        let after = [Point::new(24, 23), Point::new(1849, 23), Point::new(500, 23)];
+        let after = [
+            Point::new(24, 23),
+            Point::new(1849, 23),
+            Point::new(500, 23),
+        ];
 
         let a = Labels::in_columns(alphabet.clone(), Alphabet::ranks(), &before, 0, 1920);
         let b = Labels::in_columns(alphabet.clone(), Alphabet::ranks(), &after, 0, 1920);
@@ -635,7 +694,9 @@ mod tests {
     #[test]
     fn every_label_is_the_same_length_and_they_are_all_distinct() {
         for n in [1usize, 4, 33, 99, 100, 101, 500] {
-            let p: Vec<Point> = (0..n).map(|i| Point::new((i % 20) as i32 * 40, (i / 20) as i32 * 40)).collect();
+            let p: Vec<Point> = (0..n)
+                .map(|i| Point::new((i % 20) as i32 * 40, (i / 20) as i32 * 40))
+                .collect();
             let l = Labels::assign(Alphabet::default(), &p);
             let expect = if n <= 100 { 2 } else { 3 };
             assert_eq!(l.label_len(), expect, "{n} targets");
@@ -654,7 +715,9 @@ mod tests {
     /// rests on.
     #[test]
     fn no_label_is_a_prefix_of_another() {
-        let p: Vec<Point> = (0..64).map(|i| Point::new((i % 8) * 40, (i / 8) * 40)).collect();
+        let p: Vec<Point> = (0..64)
+            .map(|i| Point::new((i % 8) * 40, (i / 8) * 40))
+            .collect();
         let l = Labels::assign(Alphabet::default(), &p);
         let all: Vec<&str> = l.iter().map(|(s, _)| s).collect();
         for a in &all {
@@ -697,7 +760,9 @@ mod tests {
 
     #[test]
     fn backspace_returns_to_the_previous_prefix() {
-        let p: Vec<Point> = (0..30).map(|i| Point::new((i % 6) * 40, (i / 6) * 40)).collect();
+        let p: Vec<Point> = (0..30)
+            .map(|i| Point::new((i % 6) * 40, (i / 6) * 40))
+            .collect();
         let l = Labels::assign(Alphabet::default(), &p);
         let mut t = l.typing();
         t.press('a');
@@ -711,7 +776,9 @@ mod tests {
 
     #[test]
     fn candidates_narrow_as_keys_arrive() {
-        let p: Vec<Point> = (0..25).map(|i| Point::new((i % 5) * 40, (i / 5) * 40)).collect();
+        let p: Vec<Point> = (0..25)
+            .map(|i| Point::new((i % 5) * 40, (i / 5) * 40))
+            .collect();
         let l = Labels::assign(Alphabet::default(), &p);
         let mut t = l.typing();
         assert_eq!(t.candidates().count(), 25);

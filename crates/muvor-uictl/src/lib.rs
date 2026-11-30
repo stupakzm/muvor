@@ -21,9 +21,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub use wire::{
-    BatchItem, Button, EncodeError, HelloResponse, Op, Request, ResultCode, SourceTag,
-};
+pub use wire::{BatchItem, Button, EncodeError, HelloResponse, Op, Request, ResultCode, SourceTag};
 
 /// The name muvor claims at the handshake, and the name that must appear in
 /// `~/.config/uictl/clients` for it to be granted the `interactive` class.
@@ -36,7 +34,10 @@ pub enum Error {
     Io(io::Error),
     Encode(EncodeError),
     /// The daemon answered, and refused.
-    Refused { op: Op, result: ResultCode },
+    Refused {
+        op: Op,
+        result: ResultCode,
+    },
     /// A reply whose header did not match the request it claims to answer.
     /// `WIRE.md` §2.4: a response is the request's header echoed.
     Mismatched,
@@ -51,10 +52,14 @@ pub enum Error {
 }
 
 impl From<io::Error> for Error {
-    fn from(e: io::Error) -> Self { Self::Io(e) }
+    fn from(e: io::Error) -> Self {
+        Self::Io(e)
+    }
 }
 impl From<EncodeError> for Error {
-    fn from(e: EncodeError) -> Self { Self::Encode(e) }
+    fn from(e: EncodeError) -> Self {
+        Self::Encode(e)
+    }
 }
 
 impl std::fmt::Display for Error {
@@ -79,7 +84,10 @@ impl std::fmt::Display for Error {
             Self::Mismatched => write!(f, "uictl reply did not echo the request header"),
             Self::ShortHello => write!(f, "HELLO response shorter than 24 bytes"),
             Self::ReservedNonZero => {
-                write!(f, "HELLO reserved field non-zero — daemon may be leaking memory")
+                write!(
+                    f,
+                    "HELLO reserved field non-zero — daemon may be leaking memory"
+                )
             }
             Self::Unsupported(op) => write!(f, "daemon does not implement {op:?}"),
         }
@@ -178,12 +186,18 @@ impl Client {
         Ok(())
     }
 
-    pub fn hello(&self) -> &HelloResponse { &self.hello }
+    pub fn hello(&self) -> &HelloResponse {
+        &self.hello
+    }
 
     /// `WIRE.md` §3.4 / §5A.1 — the coordinate contract. muvor converts.
-    pub fn abs_range_max(&self) -> u32 { self.hello.abs_range_max }
+    pub fn abs_range_max(&self) -> u32 {
+        self.hello.abs_range_max
+    }
 
-    pub fn set_source_tag(&mut self, tag: SourceTag) { self.source_tag = tag; }
+    pub fn set_source_tag(&mut self, tag: SourceTag) {
+        self.source_tag = tag;
+    }
 
     pub fn ping(&mut self) -> Result<(), Error> {
         self.roundtrip(Request::Ping).map(drop)
@@ -236,7 +250,11 @@ impl Client {
     }
 
     pub fn scroll(&mut self, notches_v: i32, notches_h: i32) -> Result<(), Error> {
-        self.roundtrip(Request::Scroll { notches_v, notches_h }).map(drop)
+        self.roundtrip(Request::Scroll {
+            notches_v,
+            notches_h,
+        })
+        .map(drop)
     }
 
     pub fn batch(&mut self, items: &[BatchItem]) -> Result<(), Error> {

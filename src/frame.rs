@@ -37,9 +37,13 @@ impl Luma {
 /// picking one and saying so is cheaper than wondering later.
 pub fn decode(png: &[u8], origin: (i32, i32)) -> Result<Luma, String> {
     let decoder = png::Decoder::new(std::io::Cursor::new(png));
-    let mut reader = decoder.read_info().map_err(|e| format!("capture is not a PNG: {e}"))?;
+    let mut reader = decoder
+        .read_info()
+        .map_err(|e| format!("capture is not a PNG: {e}"))?;
     let mut buf = vec![0; reader.output_buffer_size().unwrap_or(0)];
-    let info = reader.next_frame(&mut buf).map_err(|e| format!("PNG decode failed: {e}"))?;
+    let info = reader
+        .next_frame(&mut buf)
+        .map_err(|e| format!("PNG decode failed: {e}"))?;
     let (w, h) = (info.width as usize, info.height as usize);
     let channels = info.color_type.samples();
 
@@ -64,7 +68,12 @@ pub fn decode(png: &[u8], origin: (i32, i32)) -> Result<Luma, String> {
         let (r, g, b) = (px[0] as u32, px[1] as u32, px[2] as u32);
         *out = ((r * 77 + g * 150 + b * 29) >> 8) as u8;
     }
-    Ok(Luma { pixels, w, h, origin })
+    Ok(Luma {
+        pixels,
+        w,
+        h,
+        origin,
+    })
 }
 
 #[cfg(test)]
@@ -92,7 +101,10 @@ mod tests {
         let got = decode(&rgba_png(4, 4, &px), (0, 0)).expect("decodes");
         assert_eq!((got.w, got.h), (4, 4));
         assert_eq!(got.pixels.len(), 16);
-        assert!(got.pixels.iter().all(|&p| p >= 254), "white should stay white");
+        assert!(
+            got.pixels.iter().all(|&p| p >= 254),
+            "white should stay white"
+        );
     }
 
     #[test]
@@ -104,7 +116,10 @@ mod tests {
         let px = [255u8, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255];
         let got = decode(&rgba_png(3, 1, &px), (0, 0)).expect("decodes");
         let (r, g, b) = (got.pixels[0], got.pixels[1], got.pixels[2]);
-        assert!(g > r && r > b, "expected green > red > blue, got {g} {r} {b}");
+        assert!(
+            g > r && r > b,
+            "expected green > red > blue, got {g} {r} {b}"
+        );
     }
 
     #[test]

@@ -102,7 +102,13 @@ impl Mapping {
     ///
     /// `lo`/`hi` are the device coordinates injected; `a`/`b` are where the
     /// compositor said the pointer landed.
-    pub fn solve(lo: (i32, i32), a: (i32, i32), hi: (i32, i32), b: (i32, i32), max: u32) -> Result<Self, Error> {
+    pub fn solve(
+        lo: (i32, i32),
+        a: (i32, i32),
+        hi: (i32, i32),
+        b: (i32, i32),
+        max: u32,
+    ) -> Result<Self, Error> {
         let x = Axis::solve('x', lo.0, a.0, hi.0, b.0)?;
         let y = Axis::solve('y', lo.1, a.1, hi.1, b.1)?;
         let m = Self { x, y, max };
@@ -148,7 +154,10 @@ impl Mapping {
     pub fn to_device(self, px: i32, py: i32) -> (i32, i32) {
         let max = f64::from(self.max);
         let clamp = |v: f64| v.round().clamp(0.0, max) as i32;
-        (clamp(self.x.device(f64::from(px))), clamp(self.y.device(f64::from(py))))
+        (
+            clamp(self.x.device(f64::from(px))),
+            clamp(self.y.device(f64::from(py))),
+        )
     }
 }
 
@@ -163,7 +172,11 @@ pub fn assumed(width: i32, height: i32, max: u32) -> Mapping {
         m: f64::from(span - 1) / f64::from(max),
         c: 0.0,
     };
-    Mapping { x: axis(width), y: axis(height), max }
+    Mapping {
+        x: axis(width),
+        y: axis(height),
+        max,
+    }
 }
 
 #[cfg(test)]
@@ -225,14 +238,23 @@ mod tests {
         // handles without knowing it happened: the device bound to a second
         // output starting at x=1920.
         let s = |d: i32| 1920 + ((f64::from(d) / 32767.0) * 2559.0).round() as i32;
-        let m = Mapping::solve((LOW, LOW), (s(LOW), 0), (HIGH, HIGH), (s(HIGH), 1079), 32767)
-            .expect("fit");
+        let m = Mapping::solve(
+            (LOW, LOW),
+            (s(LOW), 0),
+            (HIGH, HIGH),
+            (s(HIGH), 1079),
+            32767,
+        )
+        .expect("fit");
         let (ox, _) = m.origin();
         assert!((ox - 1920.0).abs() < 2.0, "origin was {ox}");
         let (dx, _) = m.to_device(1920, 0);
         assert!(dx.abs() < 20, "left edge should be near 0, was {dx}");
         let (dx, _) = m.to_device(4479, 0);
-        assert!((dx - 32767).abs() < 20, "right edge should be near max, was {dx}");
+        assert!(
+            (dx - 32767).abs() < 20,
+            "right edge should be near max, was {dx}"
+        );
     }
 
     #[test]
@@ -268,7 +290,11 @@ mod tests {
         let old = |px: i64, span: i64| ((px * 32767) / (span - 1)).clamp(0, 32767) as i32;
         for px in [0, 1, 959, 960, 1919] {
             let (dx, _) = m.to_device(px as i32, 0);
-            assert!((dx - old(px, 1920)).abs() <= 1, "{px}: {dx} vs {}", old(px, 1920));
+            assert!(
+                (dx - old(px, 1920)).abs() <= 1,
+                "{px}: {dx} vs {}",
+                old(px, 1920)
+            );
         }
     }
 }

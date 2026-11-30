@@ -31,8 +31,17 @@ use std::collections::HashMap;
 use atspi::{Role, State, StateSet};
 
 /// `(states, states_mt, attrs, attrs_mt, roles, roles_mt, ifaces, ifaces_mt, invert)`
-pub type MatchRule =
-    (Vec<i32>, i32, HashMap<String, String>, i32, Vec<i32>, i32, Vec<String>, i32, bool);
+pub type MatchRule = (
+    Vec<i32>,
+    i32,
+    HashMap<String, String>,
+    i32,
+    Vec<i32>,
+    i32,
+    Vec<String>,
+    i32,
+    bool,
+);
 
 /// `ATSPI_Collection_MATCH_ALL`. Also the correct value for an *empty*
 /// criterion — see reason 1 above.
@@ -52,7 +61,9 @@ const ROLE_BITS: usize = 128;
 pub fn actionable() -> MatchRule {
     (
         state_bits(
-            [State::Visible, State::Showing, State::Sensitive].into_iter().collect::<StateSet>(),
+            [State::Visible, State::Showing, State::Sensitive]
+                .into_iter()
+                .collect::<StateSet>(),
         ),
         MATCH_ALL,
         HashMap::new(),
@@ -137,8 +148,9 @@ mod tests {
     /// SHOWING (25) and SENSITIVE (24) is `0x4300_0000`.
     #[test]
     fn state_bits_match_the_wire() {
-        let set: StateSet =
-            [State::Visible, State::Showing, State::Sensitive].into_iter().collect();
+        let set: StateSet = [State::Visible, State::Showing, State::Sensitive]
+            .into_iter()
+            .collect();
         assert_eq!(state_bits(set), vec![0x4300_0000, 0]);
     }
 
@@ -146,7 +158,10 @@ mod tests {
     fn no_criterion_is_left_invalid() {
         let (_, smt, _, amt, _, rmt, _, imt, invert) = actionable();
         for mt in [smt, amt, rmt, imt] {
-            assert_ne!(mt, 0, "MatchType::Invalid matches nothing, even when the set is empty");
+            assert_ne!(
+                mt, 0,
+                "MatchType::Invalid matches nothing, even when the set is empty"
+            );
         }
         assert!(!invert);
     }

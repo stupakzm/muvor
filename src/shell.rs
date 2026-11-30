@@ -306,8 +306,7 @@ impl Keys<'_> {
         self.shell.rt.block_on(async {
             let deadline = tokio::time::Instant::now() + timeout;
             loop {
-                let next =
-                    tokio::time::timeout_at(deadline, futures_lite::StreamExt::next(stream));
+                let next = tokio::time::timeout_at(deadline, futures_lite::StreamExt::next(stream));
                 // **Only an elapsed deadline is a tick.** This used to accept
                 // an ended stream and a broken message as one too, and the
                 // difference is not cosmetic: a stream that has ended yields
@@ -316,7 +315,9 @@ impl Keys<'_> {
                 // spending its whole §3.4 budget in milliseconds, and then
                 // dying on the refusal that followed. A keyboard that has
                 // gone away is the end of the mode, and it has to say so.
-                let Ok(message) = next.await else { return Ok(Outcome::TimedOut) };
+                let Ok(message) = next.await else {
+                    return Ok(Outcome::TimedOut);
+                };
                 let Some(message) = message else {
                     return Err(Error::Bus("the key stream ended".to_owned()));
                 };
@@ -368,7 +369,11 @@ impl Shell {
         let conn = rt
             .block_on(zbus::Connection::session())
             .map_err(|e| Error::Bus(format!("session bus: {e}")))?;
-        let shell = Self { rt, conn, version: std::sync::OnceLock::new() };
+        let shell = Self {
+            rt,
+            conn,
+            version: std::sync::OnceLock::new(),
+        };
         // Fail here, once, with a fixable message — rather than at the first
         // hotkey with a D-Bus error the user has to interpret.
         shell.focused_window()?;
@@ -432,25 +437,41 @@ impl Shell {
     /// one window is what muvor did for eleven months and is not an error.
     pub fn windows(&self) -> Result<Vec<Window>, Error> {
         let reply = self.call("Windows", &())?;
-        type V8 = (String, i32, i32, i32, i32, i32, String, i32, i32, i32, i32, bool, bool);
+        type V8 = (
+            String,
+            i32,
+            i32,
+            i32,
+            i32,
+            i32,
+            String,
+            i32,
+            i32,
+            i32,
+            i32,
+            bool,
+            bool,
+        );
         let (rows,): (Vec<V8>,) = reply
             .body()
             .deserialize()
             .map_err(|e| Error::Bus(format!("Windows reply: {e}")))?;
         Ok(rows
             .into_iter()
-            .map(|(title, x, y, w, h, pid, wm_class, bx, by, bw, bh, minimized, showing)| Window {
-                title,
-                x,
-                y,
-                w,
-                h,
-                pid: pid.max(0) as u32,
-                wm_class,
-                buffer: (bx, by, bw, bh),
-                minimized,
-                showing,
-            })
+            .map(
+                |(title, x, y, w, h, pid, wm_class, bx, by, bw, bh, minimized, showing)| Window {
+                    title,
+                    x,
+                    y,
+                    w,
+                    h,
+                    pid: pid.max(0) as u32,
+                    wm_class,
+                    buffer: (bx, by, bw, bh),
+                    minimized,
+                    showing,
+                },
+            )
             .collect())
     }
 
@@ -485,8 +506,10 @@ impl Shell {
                 .collect();
             return self.call("ShowMarked", &(targets,)).map(drop);
         }
-        let targets: Vec<(i32, i32, i32, i32, &str)> =
-            hints.iter().map(|h| (h.x, h.y, h.w, h.h, h.label.as_str())).collect();
+        let targets: Vec<(i32, i32, i32, i32, &str)> = hints
+            .iter()
+            .map(|h| (h.x, h.y, h.w, h.h, h.label.as_str()))
+            .collect();
         self.call("Show", &(targets,)).map(drop)
     }
 
@@ -524,7 +547,10 @@ impl Shell {
             let Ok(value) = body.deserialize::<zbus::zvariant::Value<'_>>() else {
                 return 0;
             };
-            String::try_from(value).ok().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0)
+            String::try_from(value)
+                .ok()
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(0)
         })
     }
 
@@ -575,7 +601,14 @@ impl Shell {
             .body()
             .deserialize()
             .map_err(|e| Error::Bus(format!("Capture reply: {e}")))?;
-        Ok(Frame { png, x, y, w, h, scale })
+        Ok(Frame {
+            png,
+            x,
+            y,
+            w,
+            h,
+            scale,
+        })
     }
 
     /// Take the keyboard for free mode (§4.5c). Extension v5.
@@ -642,7 +675,10 @@ impl Shell {
                 .await
                 .map_err(|e| Error::Bus(format!("signal stream: {e}")))
         })?;
-        Ok(Keys { shell: self, stream: Some(stream) })
+        Ok(Keys {
+            shell: self,
+            stream: Some(stream),
+        })
     }
 
     pub fn hide(&self) -> Result<(), Error> {
@@ -668,9 +704,14 @@ impl Shell {
 
             let deadline = tokio::time::Instant::now() + timeout;
             loop {
-                let next = tokio::time::timeout_at(deadline, futures_lite::StreamExt::next(&mut stream));
-                let Ok(message) = next.await else { return Ok(Outcome::TimedOut) };
-                let Some(Ok(message)) = message else { return Ok(Outcome::TimedOut) };
+                let next =
+                    tokio::time::timeout_at(deadline, futures_lite::StreamExt::next(&mut stream));
+                let Ok(message) = next.await else {
+                    return Ok(Outcome::TimedOut);
+                };
+                let Some(Ok(message)) = message else {
+                    return Ok(Outcome::TimedOut);
+                };
                 if let Some(outcome) = decode_signal(&message)? {
                     return Ok(outcome);
                 }
@@ -729,12 +770,7 @@ impl Shell {
         self.call_for(method, body, CALL_TIMEOUT)
     }
 
-    fn call_for<B>(
-        &self,
-        method: &str,
-        body: &B,
-        timeout: Duration,
-    ) -> Result<zbus::Message, Error>
+    fn call_for<B>(&self, method: &str, body: &B, timeout: Duration) -> Result<zbus::Message, Error>
     where
         B: zbus::export::serde::ser::Serialize + zbus::zvariant::DynamicType,
     {
@@ -756,7 +792,9 @@ impl Shell {
         B: zbus::export::serde::ser::Serialize + zbus::zvariant::DynamicType,
     {
         self.rt.block_on(async {
-            let call = self.conn.call_method(Some(BUS_NAME), OBJECT_PATH, Some(iface), method, body);
+            let call =
+                self.conn
+                    .call_method(Some(BUS_NAME), OBJECT_PATH, Some(iface), method, body);
             match tokio::time::timeout(timeout, call).await {
                 Ok(Ok(reply)) => Ok(reply),
                 Ok(Err(zbus::Error::MethodError(name, detail, _)))
@@ -813,7 +851,10 @@ mod tests {
             decode_signal(&signal("Key", "d")).expect("decodes"),
             Some(Outcome::KeyDown("d".to_owned()))
         );
-        assert_eq!(decode_signal(&signal("Nonsense", "d")).expect("decodes"), None);
+        assert_eq!(
+            decode_signal(&signal("Nonsense", "d")).expect("decodes"),
+            None
+        );
     }
 
     /// The panic that killed the daemon on 2026-08-25, reproduced without
@@ -892,7 +933,9 @@ mod tests {
             eprintln!("no session bus — skipped");
             return;
         };
-        let rx = rt.block_on(zbus::Connection::session()).expect("second connection");
+        let rx = rt
+            .block_on(zbus::Connection::session())
+            .expect("second connection");
 
         let emit = |name: &str| {
             let msg = zbus::message::Message::signal(super::OBJECT_PATH, super::IFACE, "KeyUp")
@@ -909,8 +952,12 @@ mod tests {
             .expect("member")
             .build();
         let open = || {
-            rt.block_on(zbus::MessageStream::for_match_rule(rule.clone(), &rx, Some(16)))
-                .expect("stream")
+            rt.block_on(zbus::MessageStream::for_match_rule(
+                rule.clone(),
+                &rx,
+                Some(16),
+            ))
+            .expect("stream")
         };
 
         // The gap. Nothing is listening, so this key never happened.
@@ -921,9 +968,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
 
         let got = rt
-            .block_on(async {
-                tokio::time::timeout(Duration::from_secs(2), stream.next()).await
-            })
+            .block_on(async { tokio::time::timeout(Duration::from_secs(2), stream.next()).await })
             .expect("a signal within 2s")
             .expect("a message")
             .expect("a valid message");
