@@ -1609,10 +1609,10 @@ fn assemble(
     //
     // Tier 1 above is unchanged and costs what it always did. Tier 2 runs
     // when the tree found nothing — D12's case, where showing an empty
-    // overlay is indistinguishable from being broken — or when the user
-    // asked for it. It is never automatic merely because a window has a
-    // large opaque area: Nautilus is 76% opaque with a perfectly good
-    // toolbar, and making it slow by default buys nobody anything.
+    // overlay is indistinguishable from being broken — or when `deep` is
+    // set, which `hint` does on every call unless the `tier1-only` marker
+    // exists. It scans each whole window, not only the largest rectangle the
+    // tree leaves free (`muvor_core::targets_in_window`).
     //
     // **Per pane since v8.** One capture, and then the same question asked
     // once per visible window, because `grid`'s projection is a
@@ -1655,7 +1655,14 @@ fn assemble(
                 .collect();
             occupied.extend(pane.above.iter().copied().filter(|r| overlaps(*r, area)));
 
-            let Some(block) = muvor_core::opaque_block(area, &occupied) else {
+            let Some((items, found)) = muvor_core::targets_in_window(
+                &luma.pixels,
+                luma.w,
+                area,
+                &occupied,
+                luma.origin,
+                params,
+            ) else {
                 say!(
                     out,
                     "  deep           {} — the tree and the stack explain every pixel",
@@ -1663,8 +1670,6 @@ fn assemble(
                 );
                 continue;
             };
-            let (items, found) =
-                muvor_core::targets_in(&luma.pixels, luma.w, block, luma.origin, params);
             for &r in &items {
                 cv.push(muvor_core::CvClaim {
                     rect: r,
@@ -1675,14 +1680,14 @@ fn assemble(
             }
             say!(
                 out,
-                "  deep           {},{} {}x{} opaque in {} -> {}",
-                block.x,
-                block.y,
-                block.w,
-                block.h,
+                "  deep           {},{} {}x{} whole window {} -> {}",
+                area.x,
+                area.y,
+                area.w,
+                area.h,
                 pane.win.wm_class,
                 match found {
-                    muvor_core::Found::Grid(n) => format!("{n} items, a grid (§5.4f)"),
+                    muvor_core::Found::Grid(n) => format!("{n} new items, a grid (§5.4f)"),
                     muvor_core::Found::Single => "one centre target (D11)".to_owned(),
                 }
             );
@@ -1862,14 +1867,17 @@ fn revalidate_cv(
     // moved on top of this one since the overlay went up now explains those
     // pixels, and an item still "found" underneath it is one nobody can see.
     occupied.extend(above.iter().copied().filter(|r| overlaps(*r, area)));
-    let Some(block) = muvor_core::opaque_block(area, &occupied) else {
-        // The tree now explains the whole window, so there is no region for
-        // this claim to live in. Refuse: something changed enough that the
-        // detector would not offer this target again.
+    // The same scan `assemble` ran, or a claim it made could never be found
+    // again here and every whole-window target would be refused.
+    let params = muvor_core::Params::for_scale(shot.scale);
+    let Some((fresh, _)) =
+        muvor_core::targets_in_window(&luma.pixels, luma.w, area, &occupied, luma.origin, params)
+    else {
+        // The tree now explains the whole window and the camera finds
+        // nothing more. Refuse: something changed enough that the detector
+        // would not offer this target again.
         return Ok(muvor_core::CvVerdict::Gone);
     };
-    let params = muvor_core::Params::for_scale(shot.scale);
-    let (fresh, _) = muvor_core::targets_in(&luma.pixels, luma.w, block, luma.origin, params);
     Ok(muvor_core::revalidate(
         claim,
         &fresh,

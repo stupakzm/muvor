@@ -391,6 +391,35 @@ pub fn targets_in(
     }
 }
 
+/// What the camera offers in a whole window, given what is already explained.
+///
+/// [`grid`] over all of `area`, keeping only the items whose centre nothing
+/// in `occupied` (tree targets, windows on top) already covers. Scanning
+/// only [`opaque_block`] missed any item beside a tree target: the largest
+/// free rectangle stops at that target's edge, and the item with it
+/// (`tools/webtest.py`'s canvas, 2026-11-30).
+///
+/// When the whole window yields nothing new, the answer is the old one:
+/// [`targets_in`] over the largest free rectangle, which is D11's centre
+/// target for a terminal or a video. `None` when the tree explains every
+/// pixel and the camera found nothing more.
+pub fn targets_in_window(
+    luma: &[u8],
+    stride: usize,
+    area: Rect,
+    occupied: &[Rect],
+    origin: (i32, i32),
+    p: Params,
+) -> Option<(Vec<Rect>, Found)> {
+    let mut items = grid(luma, stride, area, origin, p);
+    items.retain(|r| !occupied.iter().any(|o| contains(*o, r.centre())));
+    match items.len() {
+        0 => opaque_block(area, occupied).map(|b| targets_in(luma, stride, b, origin, p)),
+        1 => Some((items, Found::Single)),
+        n => Some((items, Found::Grid(n))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -586,6 +615,66 @@ mod tests {
         let (got, found) = targets_in(&flat, w, block, (0, 0), Params::default());
         assert_eq!(found, Found::Single);
         assert_eq!(got.len(), 1);
+    }
+
+    /// The canvas case from `tools/webtest.py` (`cv-3`, 2026-11-30): a tree
+    /// target beside an item cuts the largest free rectangle short of it,
+    /// and a scan of only that rectangle never sees the item.
+    #[test]
+    fn whole_window_finds_an_item_outside_the_largest_free_block() {
+        let (buf, w, h) = synthetic_grid(5, 2);
+        let area = Rect::new(0, 0, w as i32, h as i32);
+        let tree = [Rect::new(15, 15, 30, 30)]; // explains the top-left square
+        let free = opaque_block(area, &tree).expect("free space");
+        let beside = (30, 90); // centre of the square below the tree target
+        assert!(
+            !contains(free, beside),
+            "the test needs the item outside {free:?}"
+        );
+
+        let (got, found) =
+            targets_in_window(&buf, w, area, &tree, (0, 0), Params::default()).expect("items");
+        assert_eq!(found, Found::Grid(9));
+        assert!(
+            got.iter().any(|r| contains(*r, beside)),
+            "missed {beside:?}: {got:?}"
+        );
+    }
+
+    /// What the tree or a window on top already explains is not offered twice.
+    #[test]
+    fn whole_window_drops_what_is_already_explained() {
+        let (buf, w, h) = synthetic_grid(5, 2);
+        let area = Rect::new(0, 0, w as i32, h as i32);
+        let tree = [Rect::new(15, 15, 30, 30), Rect::new(255, 75, 30, 30)];
+        let (got, _) =
+            targets_in_window(&buf, w, area, &tree, (0, 0), Params::default()).expect("items");
+        assert_eq!(got.len(), 8);
+        for r in &got {
+            assert!(
+                !tree.iter().any(|t| contains(*t, r.centre())),
+                "{r:?} is explained"
+            );
+        }
+    }
+
+    /// A window with no structure gets exactly the old answer: D11's centre
+    /// target in the largest free rectangle, or nothing when there is none.
+    #[test]
+    fn whole_window_without_structure_falls_back_to_the_free_block() {
+        let (w, h) = (120usize, 80usize);
+        let area = Rect::new(0, 0, w as i32, h as i32);
+        let flat = vec![17u8; w * h];
+        let tree = [Rect::new(0, 0, 120, 20)];
+        let free = opaque_block(area, &tree).expect("free space");
+        assert_eq!(
+            targets_in_window(&flat, w, area, &tree, (0, 0), Params::default()),
+            Some((vec![free], Found::Single))
+        );
+        assert_eq!(
+            targets_in_window(&flat, w, area, &[area], (0, 0), Params::default()),
+            None
+        );
     }
 
     #[test]
