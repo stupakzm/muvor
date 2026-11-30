@@ -252,23 +252,11 @@ impl Params {
     }
 }
 
-/// Discrete items inside `block`, found from edges alone.
-///
-/// `luma` is single-channel, `stride` bytes per row, and `block` must lie
-/// inside it — in the image's own coordinate space, with `origin` naming
-/// where that space starts so the returned rectangles come back in the
-/// caller's. Returns one rectangle per item, tight around the item's own
-/// content rather than around the cell it sits in.
-///
-/// Returns **empty** when the region carries no structure this can see —
-/// a flat fill, or a texture so uniform that nothing rises above the
-/// adaptive threshold. That is a real answer and not a failure; [`targets_in`]
-/// is what turns it into D11's single centre target.
-pub fn grid(luma: &[u8], stride: usize, block: Rect, origin: (i32, i32), p: Params) -> Vec<Rect> {
+/// Which pixels of `block` are edges: Sobel magnitude above a threshold that
+/// adapts to the region. `block` must be at least 3x3; row-major, `block.w`
+/// wide.
+fn edge_map(luma: &[u8], stride: usize, block: Rect, origin: (i32, i32)) -> Vec<bool> {
     let (bw, bh) = (block.w.max(0) as usize, block.h.max(0) as usize);
-    if bw < 3 || bh < 3 {
-        return Vec::new();
-    }
     let (ox, oy) = (
         (block.x - origin.0).max(0) as usize,
         (block.y - origin.1).max(0) as usize,
@@ -301,7 +289,27 @@ pub fn grid(luma: &[u8], stride: usize, block: Rect, origin: (i32, i32), p: Para
     let var = mag.iter().map(|&m| (m as f64 - mean).powi(2)).sum::<f64>() / n;
     let threshold = (mean + var.sqrt()) as f32;
 
-    let edge: Vec<bool> = mag.iter().map(|&m| m > threshold).collect();
+    mag.iter().map(|&m| m > threshold).collect()
+}
+
+/// Discrete items inside `block`, found from edges alone.
+///
+/// `luma` is single-channel, `stride` bytes per row, and `block` must lie
+/// inside it — in the image's own coordinate space, with `origin` naming
+/// where that space starts so the returned rectangles come back in the
+/// caller's. Returns one rectangle per item, tight around the item's own
+/// content rather than around the cell it sits in.
+///
+/// Returns **empty** when the region carries no structure this can see —
+/// a flat fill, or a texture so uniform that nothing rises above the
+/// adaptive threshold. That is a real answer and not a failure; [`targets_in`]
+/// is what turns it into D11's single centre target.
+pub fn grid(luma: &[u8], stride: usize, block: Rect, origin: (i32, i32), p: Params) -> Vec<Rect> {
+    let (bw, bh) = (block.w.max(0) as usize, block.h.max(0) as usize);
+    if bw < 3 || bh < 3 {
+        return Vec::new();
+    }
+    let edge = edge_map(luma, stride, block, origin);
     let mut rows = vec![0u32; bh];
     let mut cols = vec![0u32; bw];
     for y in 0..bh {
