@@ -42,6 +42,12 @@ const DEADMAN_SECONDS = 10;
  * deadline after which a key that has *not* come up is a hold. */
 const HOLD_MS = 180;
 
+/* v12: after a tap, the label's last key stays grabbed so pressing it again
+ * can be another click (f-a-a is a double click). muvor decides how long that
+ * lasts and ends it with `Hide`; this only bounds the grab if muvor never
+ * does, because a stray accelerator eats that letter in every application. */
+const AGAIN_FUSE_MS = 2000;
+
 /* v7's GRACE_MS and SEEN_PRESS_MS are gone, and so is the guess they
  * managed. They existed because v7 tried to learn "is that key still down?"
  * by watching `global.stage`'s `captured-event`, and mutter's own source
@@ -281,6 +287,7 @@ export default class MuvorExtension extends Extension {
         this._typed = '';
         this._grab = null;          /* free mode's modal (§4.5c) */
         this._held = null;          /* the hint's accelerators (§5.1e) */
+        this._again = null;         /* v12: the tapped key, grabbed alone */
         this._accelId = null;
         this._btnId = null;
         this._focusOutId = null;
@@ -1224,8 +1231,55 @@ export default class MuvorExtension extends Extension {
             this._emitTypedHold(pending.label);
         } else {
             this._teardown();
+            this._takeAgain(pending.label.slice(-1));
             this._emitTyped(pending.label);
         }
+    }
+
+    /** Grab the one key just tapped, and report each press of it as
+     *  `KeyDown` until muvor calls `Hide`.
+     *
+     *  **An accelerator, not the key focus, and that is the whole design.**
+     *  The key focus takes every key, so anything typed straight after a
+     *  click — into the field it just focused — would be swallowed. One
+     *  accelerator takes one key, and everything else reaches the
+     *  application as if muvor were not there. Taken after `_teardown`,
+     *  so the tap's own release has already gone by. */
+    _takeAgain(ch) {
+        const entry = LABEL_KEYS.find(([, c]) => c === ch);
+        if (!entry)
+            return;
+        const id = global.display.grab_accelerator(entry[0], Meta.KeyBindingFlags.NONE);
+        if (!id || id === Meta.KeyBindingAction.NONE) {
+            console.log(`muvor: ${entry[0]} refused — no repeat click this time`);
+            return;
+        }
+        Main.wm.allowKeybinding(
+            Meta.external_binding_name_for_action(id),
+            Shell.ActionMode.ALL ?? Shell.ActionMode.NORMAL);
+        const conn = global.display.connect('accelerator-activated', (_d, action) => {
+            if (action === id)
+                this._dbus?.emit_signal('KeyDown', new GLib.Variant('(s)', [ch]));
+        });
+        const fuse = GLib.timeout_add(GLib.PRIORITY_DEFAULT, AGAIN_FUSE_MS, () => {
+            this._again.fuse = 0;
+            this._releaseAgain();
+            return GLib.SOURCE_REMOVE;
+        });
+        this._again = {id, conn, fuse};
+    }
+
+    _releaseAgain() {
+        if (!this._again)
+            return;
+        const {id, conn, fuse} = this._again;
+        this._again = null;
+        if (fuse)
+            GLib.source_remove(fuse);
+        global.display.disconnect(conn);
+        Main.wm.allowKeybinding(
+            Meta.external_binding_name_for_action(id), Shell.ActionMode.NONE);
+        global.display.ungrab_accelerator(id);
     }
 
     _repaint() {
@@ -1268,6 +1322,7 @@ export default class MuvorExtension extends Extension {
             this._accelId = null;
         }
         this._releaseKeys();
+        this._releaseAgain();
         if (this._grab) {
             Main.popModal(this._grab);
             this._grab = null;

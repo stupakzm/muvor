@@ -335,6 +335,14 @@ TASKS = [
     # two steps: the menu opens, then a second hint picks from it
     ("menu-file", "tap:{c0} tap:{c1}", expect("menu-file")),
     ("menu-export", "tap:{c0} tap:{c1}", expect("menu-export")),
+    # v12: the label's last key pressed again inside the double-click time
+    ("dbl-tap", "tap:{c0} tap:{c1} wait:120 tap:{c1}",
+     expect("dbl-tap", (lambda e: e["type"] == "dblclick", "no dblclick"))),
+    ("tri-tap", "tap:{c0} tap:{c1} wait:120 tap:{c1} wait:120 tap:{c1}",
+     expect("tri-tap", (lambda e: e["type"] == "click" and e["detail"] == 3, "no triple click"))),
+    # ...and any other key in that window still types into the application
+    ("in-type", "tap:{c0} tap:{c1} wait:80 tap:7",
+     expect("in-type", (lambda e: e["type"] == "input" and e.get("value") == "7", "the 7 never reached the field"))),
     # movement mode's action keys
     ("dbl-file", ENTER + " tap:d " + LEAVE,
      expect("dbl-file", (lambda e: e["type"] == "dblclick", "no dblclick"))),

@@ -575,6 +575,14 @@ impl Shell {
         self.version_at_least(10)
     }
 
+    /// Whether the loaded extension keeps a tapped label's last key grabbed
+    /// after `Typed` and reports each press of it as `KeyDown` (v12). An
+    /// older one has already given the key back, so waiting would only
+    /// delay the next hint.
+    pub fn taps_again(&self) -> bool {
+        self.version_at_least(12)
+    }
+
     /// The whole stage, as PNG (§5.4b, D16).
     ///
     /// **Not on the hot path, and the extension explains why at length:** the

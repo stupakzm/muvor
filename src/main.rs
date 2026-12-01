@@ -3442,7 +3442,92 @@ fn hint(
         "injected         {:>6.2} ms  BATCH move+press+release, one token",
         ms(t_click.elapsed())
     );
+    if !session.shell.taps_again() {
+        return Ok(());
+    }
+    // After the click, not before it: a single tap must not pay for a
+    // process spawn. The window still counts from the click.
+    let window = double_click_time();
+    let window_ms = window.as_ref().map_or(DOUBLE_CLICK_DEFAULT, |w| *w);
+    let left = window_ms.saturating_sub(t_click.elapsed());
+    let client = &mut session.client;
+    let again = click_again(
+        window_ms,
+        left,
+        |t| Ok(keys.next(t)?),
+        || Ok(client.click_at(dx, dy, Button::Left)?),
+    );
+    // The extension holds that key until told otherwise; give it back
+    // whatever happened above.
+    let hidden = session.shell.hide();
+    let again = again?;
+    hidden?;
+    if let Err(e) = window {
+        say!(
+            out,
+            "again            double-click time unknown ({e}), used {DOUBLE_CLICK_DEFAULT:?}"
+        );
+    }
+    say!(
+        out,
+        "again            {again} more click{} at the same spot, window {window_ms:?}",
+        if again == 1 { "" } else { "s" }
+    );
     Ok(())
+}
+
+/// GNOME's own default for the setting below.
+const DOUBLE_CLICK_DEFAULT: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// The desktop's double-click time. The repeat window is this and not a
+/// number of muvor's own: GNOME decides whether two clicks are a double
+/// click, so a press it would count as a second single click must not
+/// reach it as a click at all.
+fn double_click_time() -> Result<std::time::Duration, String> {
+    let out = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.peripherals.mouse", "double-click"])
+        .output()
+        .map_err(|e| format!("gsettings: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    // An `i` key prints bare; a `u` would print as `uint32 400`.
+    let ms: u64 = text
+        .split_whitespace()
+        .last()
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(|| format!("gsettings printed {:?}", text.trim()))?;
+    Ok(std::time::Duration::from_millis(ms))
+}
+
+/// The tapped label's last key, pressed again within `window` of the
+/// previous press, is another click at the same spot: `f-a-a` is a double
+/// click and `f-a-a-a` a triple. `first` is what is left of the window
+/// that started at the label's own click. Returns the extra clicks.
+///
+/// Only `KeyDown` counts — the extension grabbed that one key alone, so
+/// any `KeyDown` is it. Escape (`Cancelled`) or silence ends it.
+fn click_again(
+    window: std::time::Duration,
+    first: std::time::Duration,
+    mut next: impl FnMut(std::time::Duration) -> Result<shell::Outcome, Box<dyn std::error::Error>>,
+    mut click: impl FnMut() -> Result<(), Box<dyn std::error::Error>>,
+) -> Result<u32, Box<dyn std::error::Error>> {
+    let mut deadline = std::time::Instant::now() + first;
+    let mut clicks = 0;
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Ok(clicks);
+        }
+        match next(left)? {
+            shell::Outcome::KeyDown(_) => {
+                deadline = std::time::Instant::now() + window;
+                click()?;
+                clicks += 1;
+            }
+            shell::Outcome::TimedOut | shell::Outcome::Cancelled => return Ok(clicks),
+            _ => {}
+        }
+    }
 }
 
 /// M7's movement mode, driven from the terminal (§12, and §12.11 step 4).
@@ -4437,6 +4522,62 @@ fn apply_motion(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Feeds `click_again` a script of outcomes and records every timeout it
+    /// asked for, so the window it opened is visible.
+    fn run_again(
+        script: Vec<shell::Outcome>,
+        window_ms: u64,
+        first_ms: u64,
+    ) -> (u32, Vec<std::time::Duration>) {
+        let mut script = script.into_iter();
+        let mut asked = Vec::new();
+        let n = click_again(
+            std::time::Duration::from_millis(window_ms),
+            std::time::Duration::from_millis(first_ms),
+            |t| {
+                asked.push(t);
+                Ok(script.next().unwrap_or(shell::Outcome::TimedOut))
+            },
+            || Ok(()),
+        )
+        .expect("no failure scripted");
+        (n, asked)
+    }
+
+    #[test]
+    fn each_press_inside_the_window_is_one_more_click() {
+        let down = || shell::Outcome::KeyDown("a".into());
+        // f-a-a: one press after the label's click is a double click.
+        assert_eq!(run_again(vec![down()], 400, 400).0, 1);
+        // f-a-a-a: two is a triple.
+        assert_eq!(run_again(vec![down(), down()], 400, 400).0, 2);
+        // A release is not a press.
+        let up = shell::Outcome::KeyUp("a".into());
+        assert_eq!(run_again(vec![up], 400, 400).0, 0);
+    }
+
+    /// The window counts from the *previous* press, as GNOME counts a
+    /// double click: the first wait is what is left after the label's own
+    /// click, and every press restarts the full window.
+    #[test]
+    fn every_press_restarts_the_window() {
+        let down = || shell::Outcome::KeyDown("a".into());
+        let (_, asked) = run_again(vec![down(), down()], 400, 150);
+        assert_eq!(asked.len(), 3);
+        let ms = |d: &std::time::Duration| d.as_millis();
+        assert!(ms(&asked[0]) <= 150, "first wait {:?}", asked[0]);
+        assert!(ms(&asked[1]) > 300, "second wait {:?}", asked[1]);
+        assert!(ms(&asked[2]) > 300, "third wait {:?}", asked[2]);
+    }
+
+    /// No time left means no wait at all: a slow first click must not open
+    /// a window GNOME would no longer honour.
+    #[test]
+    fn a_spent_window_asks_for_nothing() {
+        let (n, asked) = run_again(vec![shell::Outcome::KeyDown("a".into())], 400, 0);
+        assert_eq!((n, asked.len()), (0, 0));
+    }
 
     #[test]
     fn tier1_only_present() {
