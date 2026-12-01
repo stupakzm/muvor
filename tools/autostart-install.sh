@@ -94,6 +94,8 @@ install -m 0644 "$REPO"/packaging/systemd/*.service "$REPO"/packaging/systemd/*.
 # errscan runs from a copy for the removable-drive reason above. `start.sh`
 # re-syncs this copy on every run, so editing the repo version is enough.
 install -m 0755 "$REPO/tools/errscan.sh" "$BIN/muvor-errscan"
+# The copy cannot find the repo from its own path; tell it.
+printf '%s\n' "$REPO" > "$STATE/repo"
 
 remove_old_uictld
 systemctl --user daemon-reload

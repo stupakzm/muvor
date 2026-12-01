@@ -30,8 +30,25 @@
 
 set -uo pipefail
 
-REPO="${MUVOR_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/muvor"
+# The timer runs the copy in ~/.local/bin, whose ../ is ~/.local, not the
+# repo: deriving it from this file's path wrote ~/.local/ERRORS.md for days.
+# So: this file's own checkout when run from one, else the path
+# autostart-install.sh and start.sh record.
+REPO="${MUVOR_REPO:-}"
+if [ -z "$REPO" ]; then
+    here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    if [ -f "$here/tools/errscan.sh" ]; then
+        REPO="$here"
+    else
+        REPO="$(cat "$STATE/repo" 2>/dev/null)"
+    fi
+fi
+# Not the unplugged-drive case below: nothing ever said where the repo is.
+if [ -z "$REPO" ]; then
+    echo "errscan: no repo recorded in $STATE/repo — run tools/autostart-install.sh" >&2
+    exit 1
+fi
 SEEN="$STATE/errscan.seen"
 STAMP="$STATE/errscan.stamp"
 ERRORS="$REPO/ERRORS.md"

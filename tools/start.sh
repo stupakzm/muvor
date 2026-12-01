@@ -47,6 +47,11 @@ if [ -f "$HOME/.config/systemd/user/muvor-daemon.service" ]; then
         install -m 0755 "$REPO/tools/errscan.sh" "$HOME/.local/bin/muvor-errscan"
         say "errscan" "installed copy was stale — re-synced from the repo"
     fi
+    if [ "$(cat "$STATE/repo" 2>/dev/null)" != "$REPO" ]; then
+        mkdir -p "$STATE"
+        printf '%s\n' "$REPO" > "$STATE/repo"
+        say "errscan" "recorded the repo path for the installed copy"
+    fi
     # The units are COPIES, so a fix in packaging/ that was never re-installed
     # keeps firing at every login — and errscan cannot report it, because a
     # fingerprint recorded as fixed is never recorded again. That is exactly
