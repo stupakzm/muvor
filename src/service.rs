@@ -160,19 +160,49 @@ fn listen_for_hotkeys(shell: &crate::shell::Shell) {
     loop {
         match shell.wait_hotkey() {
             Ok(()) => {
-                // Output goes nowhere: nobody is reading a terminal when
-                // the hotkey is what started this. Failures are logged
-                // because the journal is the only place they could show.
-                let mut sink = std::io::sink();
+                // Nobody reads a terminal when the hotkey started this, and
+                // the transcript used to go to `io::sink()` — so a refusal
+                // (§4.5), a cancel and a timeout all ended as `Ok(())` with
+                // no trace, and "it showed the label and did nothing" could
+                // not be told apart from any of them. Every hint is now kept
+                // in `hints.txt`, `--explain` included, because a refusal
+                // without its descent chain says *that* but not *why*.
+                let before = shell.pointer().ok();
+                let mut transcript = Vec::new();
                 let request = Request::Hint {
                     after: 0,
                     dry_run: false,
-                    explain: false,
+                    explain: true,
                     measure: false,
                     deep: false,
                 };
-                if let Some(Err(e)) = crate::service::run_remote(&request, &mut sink) {
-                    eprintln!("muvor daemon: hotkey hint failed: {e}");
+                let result = crate::service::run_remote(&request, &mut transcript);
+                let outcome = match &result {
+                    None => "no daemon answered".to_owned(),
+                    Some(Ok(())) => "finished".to_owned(),
+                    Some(Err(e)) => {
+                        eprintln!("muvor daemon: hotkey hint failed: {e}");
+                        format!("failed: {e}")
+                    }
+                };
+                // uictl injects through uinput, and the compositor moves the
+                // pointer when it reads that device, not when uictl answers.
+                // Read at once, a click that landed can still report the old
+                // position, which is the exact symptom this log is for. The
+                // wait costs the user nothing: the hint is already over.
+                std::thread::sleep(POINTER_SETTLE);
+                let after = shell.pointer().ok();
+                let record = hint_record(
+                    &utc_stamp(std::time::SystemTime::now()),
+                    before,
+                    after,
+                    &outcome,
+                    &transcript,
+                );
+                if let Some(path) = hint_log_path() {
+                    if let Err(e) = append_rotating(&path, &record, HINT_LOG_MAX) {
+                        eprintln!("muvor daemon: could not write {}: {e}", path.display());
+                    }
                 }
             }
             Err(e) => {
@@ -184,6 +214,77 @@ fn listen_for_hotkeys(shell: &crate::shell::Shell) {
             }
         }
     }
+}
+
+/// Long enough for the compositor to have read uinput after a click.
+const POINTER_SETTLE: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// About 5,000 hints at ~800 bytes each; one older generation is kept.
+const HINT_LOG_MAX: u64 = 4 << 20;
+
+/// `.txt`, not `.log`: errscan reads `*.log` as faults, and a refused click
+/// is a feature (§4.5), not a fault.
+fn hint_log_path() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".local/state/muvor/hints.txt"))
+}
+
+fn hint_record(
+    stamp: &str,
+    before: Option<(i32, i32)>,
+    after: Option<(i32, i32)>,
+    outcome: &str,
+    transcript: &[u8],
+) -> String {
+    let at = |p: Option<(i32, i32)>| p.map_or("unknown".to_owned(), |(x, y)| format!("{x},{y}"));
+    format!(
+        "=== {stamp}  hotkey hint {outcome}\npointer          before {}  after {}\n{}\n",
+        at(before),
+        at(after),
+        String::from_utf8_lossy(transcript).trim_end()
+    )
+}
+
+/// UTC, to the millisecond, with no date crate for one line of a log.
+fn utc_stamp(t: std::time::SystemTime) -> String {
+    let d = t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let secs = d.as_secs();
+    let (days, rem) = (secs / 86_400, secs % 86_400);
+    // Days to a civil date: Howard Hinnant's `civil_from_days`, for days
+    // since 1970 (always non-negative here).
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let doe = z % 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + u64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60,
+        d.subsec_millis()
+    )
+}
+
+/// Append, moving the file to `<name>.1` first once it has passed `max`.
+/// Owner-only: the transcript names windows and the targets in them.
+fn append_rotating(path: &std::path::Path, record: &str, max: u64) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > max) {
+        std::fs::rename(path, path.with_extension("txt.1"))?;
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)?
+        .write_all(record.as_bytes())
 }
 
 /// The accept loop, once the announce flag has been dealt with.
@@ -560,6 +661,59 @@ mod tests {
             Response::Pong { .. } => {}
             other => panic!("expected Pong, got {other:?}"),
         }
+    }
+
+    /// A refusal ends as `Ok(())`, so the outcome alone cannot say what
+    /// happened: the record must carry the transcript and both pointers.
+    #[test]
+    fn a_hint_record_keeps_the_transcript_and_both_pointers() {
+        let r = hint_record(
+            "T",
+            Some((10, 20)),
+            None,
+            "finished",
+            b"typed            ab\nREFUSED \xe2\x80\x94 nothing was clicked.\n",
+        );
+        assert_eq!(
+            r,
+            "=== T  hotkey hint finished\n\
+             pointer          before 10,20  after unknown\n\
+             typed            ab\n\
+             REFUSED — nothing was clicked.\n"
+        );
+    }
+
+    #[test]
+    fn utc_stamp_is_the_civil_date() {
+        let at = |s: u64, ms: u64| {
+            utc_stamp(
+                std::time::UNIX_EPOCH
+                    + std::time::Duration::from_secs(s)
+                    + std::time::Duration::from_millis(ms),
+            )
+        };
+        assert_eq!(at(0, 0), "1970-01-01T00:00:00.000Z");
+        // A leap day, and the last second of a year.
+        assert_eq!(at(951_782_400, 7), "2000-02-29T00:00:00.007Z");
+        assert_eq!(at(1_798_761_599, 999), "2026-12-31T23:59:59.999Z");
+    }
+
+    #[test]
+    fn the_hint_log_appends_rotates_and_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("muvor-hintlog-{}", std::process::id()));
+        let path = dir.join("hints.txt");
+        append_rotating(&path, "one\n", 6).expect("first");
+        append_rotating(&path, "two\n", 6).expect("second");
+        // 8 bytes now, past the 6 allowed: the next record starts a new file.
+        append_rotating(&path, "three\n", 6).expect("third");
+        let now = std::fs::read_to_string(&path).expect("read");
+        let old = std::fs::read_to_string(dir.join("hints.txt.1")).expect("read .1");
+        let mode = std::fs::metadata(&path).expect("stat").permissions().mode() & 0o777;
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+        assert_eq!(old, "one\ntwo\n");
+        assert_eq!(now, "three\n");
+        assert_eq!(mode, 0o600, "hint log mode {mode:o}");
     }
 
     /// The socket makes muvor click, so it must not be connectable by other
