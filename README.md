@@ -115,9 +115,10 @@ Install the extension:
 extension/install.sh
 ```
 
-Service units for `muvor-daemon` and `uictld` are in
-[`packaging/systemd/`](packaging/systemd/). Adjust the `ExecStart` path in
-`uictld.service` to wherever your uictl build lives.
+The `muvor-daemon` user unit is in [`packaging/systemd/`](packaging/systemd/)
+(`tools/autostart-install.sh` installs it). `uictld` is not muvor's to start:
+install uictl system-wide and enable its `uictld@UID.socket` (uictl's README,
+Install). muvor connects to the socket that unit provides.
 
 ## Repository layout
 

@@ -8,8 +8,10 @@ PartOf=graphical-session.target
 # on-failure below means it fires when the restart limit is reached, not
 # on the first crash.
 OnFailure=muvor-errscan.service
-After=graphical-session.target uictld.service
-Wants=uictld.service
+# No Wants= on uictld: it is uictl's system unit uictld@UID.socket, which a
+# user unit cannot name, and its socket exists from login. The daemon
+# connects and retries until the broker answers.
+After=graphical-session.target
 
 [Service]
 Type=simple

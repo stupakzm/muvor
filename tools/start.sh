@@ -28,12 +28,19 @@ gnome-extensions info muvor@muvor.local >/dev/null 2>&1 || {
 }
 
 # ---- the two things that used to die with every session -------------------
-# They are systemd user units now (tools/autostart-install.sh) and come up at
-# login. This block is the backstop, and it is also what makes the script work
-# on a session where the units were never installed.
+# muvor-daemon is a systemd user unit (tools/autostart-install.sh). uictld is
+# uictl's system unit uictld@UID.socket (uictl M12), which this script does
+# not manage: it only says whether the socket is up. This block is the
+# backstop, and it is also what makes the script work on a session where the
+# user unit was never installed.
+UICTLD="uictld@$(id -u).socket"
+say "uictld" "$UICTLD $(systemctl is-active "$UICTLD")"
+if [ -f "$HOME/.config/systemd/user/uictld.service" ]; then
+    say "units" "muvor's old uictld.service is still installed — run tools/autostart-install.sh"
+fi
 if [ -f "$HOME/.config/systemd/user/muvor-daemon.service" ]; then
-    systemctl --user start uictld.service muvor-daemon.service 2>/dev/null
-    say "autostart" "systemd user units — $(systemctl --user is-active uictld.service) / $(systemctl --user is-active muvor-daemon.service)"
+    systemctl --user start muvor-daemon.service 2>/dev/null
+    say "autostart" "systemd user unit — $(systemctl --user is-active muvor-daemon.service)"
     # Keep the installed errscan copy in step with the repo (see
     # autostart-install.sh on why it is a copy).
     if ! cmp -s "$REPO/tools/errscan.sh" "$HOME/.local/bin/muvor-errscan"; then
@@ -46,21 +53,18 @@ if [ -f "$HOME/.config/systemd/user/muvor-daemon.service" ]; then
     # how a `Documentation=` line with a `%20` in it survived from 2026-08-24
     # to 2026-08-25. systemd will say so on demand; ask it.
     UNITWARN=$(systemd-analyze --user verify \
-        "$HOME/.config/systemd/user/muvor-daemon.service" \
-        "$HOME/.config/systemd/user/uictld.service" 2>&1)
+        "$HOME/.config/systemd/user/muvor-daemon.service" 2>&1)
     if [ -n "$UNITWARN" ]; then
         say "units" "systemd COMPLAINS — re-run tools/autostart-install.sh:"
         printf '%s\n' "$UNITWARN" | sed 's/^/               /'
     fi
-    for n in muvor-daemon.service uictld.service; do
-        if ! cmp -s "$REPO/packaging/systemd/$n" "$HOME/.config/systemd/user/$n"; then
-            say "units" "$n on disk differs from packaging/ — run tools/autostart-install.sh"
-        fi
-    done
+    if ! cmp -s "$REPO/packaging/systemd/muvor-daemon.service" \
+                "$HOME/.config/systemd/user/muvor-daemon.service"; then
+        say "units" "muvor-daemon.service on disk differs from packaging/ — run tools/autostart-install.sh"
+    fi
 else
     say "autostart" "NOT INSTALLED — run: bash tools/autostart-install.sh"
     mkdir -p "$STATE"
-    pgrep -x uictld >/dev/null || { nohup "$HOME/projects/uictl/uictld" >>"$STATE/uictld.log" 2>&1 & sleep 1; }
     pgrep -f -x "muvor daemon" >/dev/null || { nohup muvor daemon >>"$STATE/muvord.log" 2>&1 & sleep 2; }
 fi
 
@@ -81,8 +85,9 @@ esac
 
 muvor check >/dev/null 2>&1 || {
     echo
-    echo "uictl is not answering. Look at $STATE/uictld.log and"
-    echo "  systemctl --user status uictld.service"
+    echo "uictl is not answering. Look at"
+    echo "  systemctl status $UICTLD uictld@$(id -u).service"
+    echo "  journalctl -b -u uictld@$(id -u).service"
 }
 
 # ---- the hotkey nobody else may hold --------------------------------------

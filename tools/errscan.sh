@@ -17,7 +17,8 @@
 # and anything under "## Open" is fixed before new work starts. See CLAUDE.md.
 #
 # Sources, because muvor's errors land in three different places:
-#   1. journalctl --user, units muvor-daemon.service and uictld.service
+#   1. journalctl --user, unit muvor-daemon.service; and uictl's system unit
+#      uictld@UID.service, whose lines the user can read (it runs as them)
 #   2. journalctl --user, gnome-shell — where the extension's console.log and
 #      any JS ERROR from the shell half go (§5.4a)
 #   3. ~/.local/state/muvor/*.log — the units' own stdout/stderr
@@ -85,7 +86,10 @@ OK_RE='REFUSED — nothing was clicked|A refused click is annoying|muvor: cancel
 collect() {
     # journal: the two units
     journalctl --user --since "$SINCE" --no-pager -o short-iso \
-        -u muvor-daemon.service -u uictld.service 2>/dev/null \
+        -u muvor-daemon.service 2>/dev/null \
+        | sed 's/^/journal /'
+    journalctl --since "$SINCE" --no-pager -o short-iso \
+        -u "uictld@$(id -u).service" 2>/dev/null \
         | sed 's/^/journal /'
     # journal: the shell half — the extension logs through gnome-shell
     #

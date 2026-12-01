@@ -48,6 +48,15 @@ hits="$(grep -rnE 'allow\(\s*unsafe_code' src crates)"
 hits="$(git ls-files 2>/dev/null | grep -iE '\.(png|jpe?g|ppm|pgm|bmp|webp|raw|rgba?)$')"
 [ -z "$hits" ] && good "no image is tracked in git" || bad "images are tracked:"$'\n'"$hits"
 
+# 5. muvor starts no broker of its own. uictld is uictl's system unit
+#    (uictld@UID.socket, uictl M12): only it holds the `uictl` group that
+#    /dev/uinput belongs to. muvor's old user unit could not open the device
+#    any more, and each refused start deleted the system unit's socket file
+#    (2026-12-01), so nothing could click until that socket was restarted.
+hits="$(ls packaging/systemd/uictld* 2>/dev/null; grep -n 'uictld\.service' packaging/systemd/* 2>/dev/null)"
+[ -z "$hits" ] && good "muvor ships no uictld unit and pulls none in" \
+               || bad "packaging/ ships or pulls in a uictld unit:"$'\n'"$hits"
+
 if [ "${1:-}" = "--live" ]; then
     pid="$(systemctl --user show -p MainPID --value muvor-daemon.service)"
     if [ -z "$pid" ] || [ "$pid" = 0 ]; then
@@ -69,11 +78,12 @@ if [ "${1:-}" = "--live" ]; then
     else
         bad "no daemon socket at $sock"
     fi
-    log="${XDG_STATE_HOME:-$HOME/.local/state}/muvor/uictld.log"
-    last="$(grep "client 'muvor' registered" "$log" 2>/dev/null | tail -1)"
+    unit="uictld@$(id -u).service"
+    last="$(journalctl -b -u "$unit" --no-pager -o cat 2>/dev/null \
+            | grep "client 'muvor' registered" | tail -1)"
     case "$last" in
         *"keys=none"*) good "uictld registered muvor with no key injection" ;;
-        "") bad "uictld's log has no registration of muvor ($log)" ;;
+        "") bad "uictld's journal ($unit, this boot) has no registration of muvor" ;;
         *) bad "uictld's last registration of muvor: $last" ;;
     esac
 fi

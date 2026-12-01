@@ -13,6 +13,13 @@
 # existed. Starting it by hand after the desktop is up is therefore not the
 # same thing as starting it at login, and this is the difference.
 #
+# uictld is no longer one of these units. Since uictl M12 it is uictl's own
+# system unit, uictld@UID.socket, the only holder of the `uictl` group that
+# /dev/uinput belongs to; uictl's `sudo make install` sets it up. A copy of
+# muvor's old uictld.service left installed cannot open the device, and
+# every start it made deleted the system unit's socket file, so install and
+# --remove both take it out.
+#
 # WHY systemd USER UNITS and not ~/.config/autostart/*.desktop:
 #   - Restart=on-failure, so a crash is not the end of the session
 #   - OnFailure= writes the crash straight into ERRORS.md
@@ -32,7 +39,15 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 UNITS="$HOME/.config/systemd/user"
 BIN="$HOME/.local/bin"
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/muvor"
-NAMES=(uictld.service muvor-daemon.service muvor-errscan.service muvor-errscan.timer)
+NAMES=(muvor-daemon.service muvor-errscan.service muvor-errscan.timer)
+UICTLD="uictld@$(id -u).socket"
+
+remove_old_uictld() {
+    [ -f "$UNITS/uictld.service" ] || return 0
+    systemctl --user disable --now uictld.service
+    rm -f "$UNITS/uictld.service"
+    echo "removed muvor's old uictld.service (uictl's $UICTLD replaces it)"
+}
 
 case "${1:-install}" in
 --status)
@@ -43,6 +58,7 @@ case "${1:-install}" in
             "$(systemctl --user is-enabled "$n" 2>/dev/null || echo -)" \
             "$(systemctl --user is-active  "$n" 2>/dev/null || echo -)"
     done
+    printf '%-28s %s\n' "$UICTLD" "active=$(systemctl is-active "$UICTLD")  (uictl's system unit)"
     echo
     echo "logs:    $STATE"
     ls -la "$STATE" 2>/dev/null | sed 's/^/  /' || echo "  (none yet)"
@@ -51,6 +67,7 @@ case "${1:-install}" in
 --remove)
     systemctl --user disable --now "${NAMES[@]}" 2>/dev/null || true
     for n in "${NAMES[@]}"; do rm -f "$UNITS/$n"; done
+    remove_old_uictld
     rm -f "$BIN/muvor-errscan"
     systemctl --user daemon-reload
     echo "removed. Logs and ERRORS.md are left alone."
@@ -65,8 +82,10 @@ esac
     echo "muvor is not installed. Run: cd '$REPO' && cargo install --path ." >&2
     exit 1
 }
-[ -x "$HOME/projects/uictl/uictld" ] || {
-    echo "uictld is not at ~/projects/uictl/uictld — nothing can click." >&2
+[ "$(systemctl is-enabled "$UICTLD" 2>/dev/null)" = enabled ] || {
+    echo "$UICTLD is not enabled — nothing can click. In uictl:" >&2
+    echo "  sudo make install && sudo systemctl enable --now $UICTLD" >&2
+    echo "(uictl README: Install)" >&2
     exit 1
 }
 
@@ -76,8 +95,9 @@ install -m 0644 "$REPO"/packaging/systemd/*.service "$REPO"/packaging/systemd/*.
 # re-syncs this copy on every run, so editing the repo version is enough.
 install -m 0755 "$REPO/tools/errscan.sh" "$BIN/muvor-errscan"
 
+remove_old_uictld
 systemctl --user daemon-reload
-systemctl --user enable --now uictld.service muvor-daemon.service muvor-errscan.timer
+systemctl --user enable --now muvor-daemon.service muvor-errscan.timer
 
 echo
 bash "$0" --status
