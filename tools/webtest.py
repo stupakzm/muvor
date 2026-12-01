@@ -429,7 +429,9 @@ def first_click(page, seconds=10):
 
 
 def run_free(keys, script):
-    """`muvor free` over the page; it must report having moved the pointer."""
+    """`muvor free` over the page; it must report having moved the pointer,
+    and the shell must have put its marker up and taken it down (v13)."""
+    since = f"@{time.time():.3f}"
     proc = subprocess.Popen(["muvor", "free"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         keys.run(script)
@@ -441,7 +443,12 @@ def run_free(keys, script):
     m = re.search(r"left free mode .* after (\d+) move", out)
     if not m:
         return f"free mode did not end cleanly: {out.strip()[-200:]!r}"
-    return None if int(m.group(1)) > 0 else "free mode moved the pointer 0 times"
+    if int(m.group(1)) == 0:
+        return "free mode moved the pointer 0 times"
+    journal = subprocess.run(["journalctl", "--user", "--since", since, "-o", "cat"],
+                             capture_output=True, text=True, check=True).stdout
+    marks = re.findall(r"muvor: marker (on|off)", journal)
+    return None if marks == ["on", "off"] else f"marker lines {marks}, wanted on then off"
 
 
 def run_task(keys, overlay, page, target, script, check):

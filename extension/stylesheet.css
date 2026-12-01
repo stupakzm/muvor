@@ -34,3 +34,14 @@
   border: 1px solid rgba(0, 40, 40, 0.9);
   border-radius: 5px;
 }
+
+/* Free mode is on (v13). Yellow like the badges, because it means the same
+ * thing they do — the keyboard is muvor's — and not cyan, which already
+ * means "the click goes here". */
+.muvor-marker {
+  width: 10px;
+  height: 10px;
+  background-color: rgba(250, 220, 60, 0.96);
+  border: 2px solid rgba(20, 20, 20, 0.95);
+  border-radius: 7px;
+}

@@ -48,6 +48,13 @@ const HOLD_MS = 180;
  * does, because a stray accelerator eats that letter in every application. */
 const AGAIN_FUSE_MS = 2000;
 
+/* v13: free mode's dot sits right of the arrow's tip, clear of the arrow
+ * and of whatever the tip is pointing at. 16 ms keeps it on the pointer at
+ * 60 Hz and costs nothing while it is up, which is only while keys are. */
+const MARKER_DX = 18;
+const MARKER_DY = 2;
+const MARKER_POLL_MS = 16;
+
 /* v7's GRACE_MS and SEEN_PRESS_MS are gone, and so is the guess they
  * managed. They existed because v7 tried to learn "is that key still down?"
  * by watching `global.stage`'s `captured-event`, and mutter's own source
@@ -225,6 +232,7 @@ const IFACE = `
       <arg type="d" direction="out" name="scale"/>
     </method>
     <method name="GrabKeys"/>
+    <method name="Marker"/>
     <method name="Probe">
       <arg type="(bbuu)" direction="out" name="observation"/>
     </method>
@@ -288,6 +296,7 @@ export default class MuvorExtension extends Extension {
         this._grab = null;          /* free mode's modal (§4.5c) */
         this._held = null;          /* the hint's accelerators (§5.1e) */
         this._again = null;         /* v12: the tapped key, grabbed alone */
+        this._marker = null;        /* v13: the dot beside the pointer */
         this._accelId = null;
         this._btnId = null;
         this._focusOutId = null;
@@ -1323,6 +1332,7 @@ export default class MuvorExtension extends Extension {
         }
         this._releaseKeys();
         this._releaseAgain();
+        this._dropMarker();
         if (this._grab) {
             Main.popModal(this._grab);
             this._grab = null;
@@ -1390,6 +1400,43 @@ export default class MuvorExtension extends Extension {
      */
     GrabKeys() {
         this._enterKeyGrab();
+    }
+
+    /** Put a dot beside the pointer until the keys are given back (v13).
+     *
+     *  muvor asks for it in free mode, where nothing else on screen says
+     *  the keyboard is driving the pointer. The shell is not told why: what
+     *  it draws is a marker, and which mode earns one is muvor's (D5).
+     *
+     *  **Not in the input region and not reactive**, so it can never be
+     *  what a click lands on — v9's lesson about a reactive overlay over
+     *  the targets. Polled rather than tied to a cursor-tracker signal: it
+     *  exists only while keys are held, and `global.get_pointer` is the
+     *  one way to read the position that needs no tracking switched on.
+     *  Taken down in `_teardown`, so every exit takes it with it. */
+    Marker() {
+        if (this._state !== 'keys' || this._marker)
+            return;
+        const actor = new St.Widget({style_class: 'muvor-marker', reactive: false});
+        Main.uiGroup.add_child(actor);
+        const follow = () => {
+            const [x, y] = global.get_pointer();
+            actor.set_position(x + MARKER_DX, y + MARKER_DY);
+            return GLib.SOURCE_CONTINUE;
+        };
+        follow();
+        const timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, MARKER_POLL_MS, follow);
+        this._marker = {actor, timer};
+        console.log('muvor: marker on');
+    }
+
+    _dropMarker() {
+        if (!this._marker)
+            return;
+        GLib.source_remove(this._marker.timer);
+        this._marker.actor.destroy();
+        this._marker = null;
+        console.log('muvor: marker off');
     }
 
     /** Take the keyboard and forward every key by name, until Escape or the

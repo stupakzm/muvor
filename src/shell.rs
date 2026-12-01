@@ -647,6 +647,17 @@ impl Shell {
         self.call("FreeMode", &()).map(drop)
     }
 
+    /// Ask for the dot beside the pointer, until the keys are given back
+    /// (v13). Free mode asks for it, so the screen says the keyboard is
+    /// driving the pointer. An older extension has no marker and free mode
+    /// works without one, so it is not asked and nothing is refused.
+    pub fn marker(&self) -> Result<(), Error> {
+        if !self.version_at_least(13) {
+            return Ok(());
+        }
+        self.call("Marker", &()).map(drop)
+    }
+
     /// What the shell's key observer has actually seen (§12.3): whether
     /// presses and releases reach it at all, and how many.
     ///

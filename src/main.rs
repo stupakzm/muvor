@@ -1364,6 +1364,11 @@ fn free_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
         // one move per press, and the same fault that made movement mode's
         // action keys need a second try (see `movement_mode`).
         println!("  (grabbed — the keyboard is muvor's until Escape)");
+        // The keys are already ours, so a marker that fails costs only the
+        // dot: say so and keep the mode.
+        if let Err(e) = shell.marker() {
+            println!("  (no marker beside the pointer: {e})");
+        }
         loop {
             match stream.next(std::time::Duration::from_secs(60))? {
                 // A release is nothing to free mode: it moves once per press
