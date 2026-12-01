@@ -402,6 +402,32 @@ def warm_up(keys, overlay, page, seconds=30):
     return None
 
 
+def first_click(page, seconds=10):
+    """Click the status line once, outside any task; return how long the page
+    took to report it, or None if it never did.
+
+    The first click into a fresh LibreWolf stalls its parent process ~2.5 s
+    (measured 2026-12-01: the click fires in the page 80 ms after the keys,
+    then every request the page makes, the 300 ms `/task` poll included,
+    queues for 2.4 s and flushes at once). A bare `muvor click` does it with
+    no hint and no overlay, and neither muvor nor the browser spends CPU in
+    it, so it is Gecko waiting on something and not muvor. Paid here, it
+    cannot outlast the first task's 1.5 s window and land on the next task.
+    """
+    x, y, w, h = page.rects["status"]
+    page.drain()
+    start = time.monotonic()
+    subprocess.run(["muvor", "click", str(round(x + w / 2)), str(round(y + h / 2))],
+                   stdout=subprocess.DEVNULL, check=True)
+    while (left := start + seconds - time.monotonic()) > 0:
+        try:
+            if page.events.get(timeout=left)["type"] == "click":
+                return time.monotonic() - start
+        except queue.Empty:
+            break
+    return None
+
+
 def run_free(keys, script):
     """`muvor free` over the page; it must report having moved the pointer."""
     proc = subprocess.Popen(["muvor", "free"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -468,6 +494,11 @@ def main(argv):
             print("webtest: the page's accessibility tree never reached muvor in 30 s")
             return 1
         print(f"webtest: tree ready after {took:.1f} s")
+        took = first_click(page)
+        if took is None:
+            print("webtest: a plain `muvor click` on the page never arrived in 10 s")
+            return 1
+        print(f"webtest: first click reported after {took:.1f} s")
         print(f"webtest: {len(chosen)} task(s), page {page.meta.get('w')}x{page.meta.get('h')} "
               f"dpr {page.meta.get('dpr')} — do not touch the desktop")
         for target, script, check in chosen:
