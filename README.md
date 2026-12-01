@@ -106,8 +106,13 @@ around.
 ## Build
 
 ```bash
-cargo build --release
+tools/install-bin.sh    # cargo build --release, then a root-owned /usr/local/bin/muvor (sudo)
 ```
+
+Root-owned because uictl accepts the client name `muvor` only from that
+binary (`exe=/usr/local/bin/muvor` in `/etc/uictl/clients`); a copy the user
+can write could be replaced by any of their processes, which would then
+claim the name.
 
 Install the extension:
 

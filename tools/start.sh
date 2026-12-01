@@ -13,13 +13,16 @@ EXT="$HOME/.local/share/gnome-shell/extensions/muvor@muvor.local"
 
 say() { printf '%-14s %s\n' "$1" "$2"; }
 
-# Measure the release binary only: ~/.cargo/bin/muvor via `cargo install
-# --path .`. target/debug costs 3-7x more and every number taken there is
-# fiction (plan.md M5, "the trap").
-command -v muvor >/dev/null || {
-    echo "muvor is not on PATH — run: cd '$REPO' && cargo install --path ."
+# Measure the release binary only: /usr/local/bin/muvor via
+# tools/install-bin.sh. target/debug costs 3-7x more and every number taken
+# there is fiction (plan.md M5, "the trap"). It is also the only path uictl
+# accepts the name `muvor` from (exe= binding), so a copy earlier on PATH,
+# like a `cargo install` in ~/.cargo/bin, gets every CLI click refused.
+if [ "$(command -v muvor)" != /usr/local/bin/muvor ]; then
+    echo "muvor on PATH is '$(command -v muvor)', not /usr/local/bin/muvor."
+    echo "Run: bash '$REPO/tools/install-bin.sh'   (and 'cargo uninstall muvor' if it is in ~/.cargo/bin)"
     exit 1
-}
+fi
 
 gnome-extensions info muvor@muvor.local >/dev/null 2>&1 || {
     echo "The extension is not loaded in THIS session. Nothing below can work."

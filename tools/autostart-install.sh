@@ -78,8 +78,8 @@ install|"") ;;
 esac
 
 # --- the binaries the units name must exist, or the login fails quietly -----
-[ -x "$HOME/.cargo/bin/muvor" ] || {
-    echo "muvor is not installed. Run: cd '$REPO' && cargo install --path ." >&2
+[ -x /usr/local/bin/muvor ] || {
+    echo "muvor is not installed. Run: bash '$REPO/tools/install-bin.sh'" >&2
     exit 1
 }
 [ "$(systemctl is-enabled "$UICTLD" 2>/dev/null)" = enabled ] || {
@@ -105,6 +105,6 @@ echo
 bash "$0" --status
 echo
 echo "The units are WantedBy=graphical-session.target, so they come up at"
-echo "login from now on. A Rust change still needs 'cargo install --path .'"
+echo "login from now on. A Rust change still needs 'tools/install-bin.sh'"
 echo "AND 'systemctl --user restart muvor-daemon' — the running daemon holds"
 echo "the old binary, which is a five-minute trap."

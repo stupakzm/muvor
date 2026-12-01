@@ -18,7 +18,10 @@ Type=simple
 # §2.5: the daemon warms the mirror from window:activate and CANNOT hear an
 # activation that happened before it existed — which is the whole reason this
 # is a login unit and not something started by hand after the desktop is up.
-ExecStart=%h/.cargo/bin/muvor daemon
+# Root-owned, installed by tools/install-bin.sh: uictl binds the name
+# `muvor` to this path (exe= in /etc/uictl/clients), and a binding to a file
+# the user can write is one any of their processes can take over.
+ExecStart=/usr/local/bin/muvor daemon
 Restart=on-failure
 RestartSec=5
 StateDirectory=muvor

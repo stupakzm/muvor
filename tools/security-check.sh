@@ -57,6 +57,14 @@ hits="$(ls packaging/systemd/uictld* 2>/dev/null; grep -n 'uictld\.service' pack
 [ -z "$hits" ] && good "muvor ships no uictld unit and pulls none in" \
                || bad "packaging/ ships or pulls in a uictld unit:"$'\n'"$hits"
 
+# 6. The daemon runs the root-owned binary. uictl binds the name `muvor` to
+#    it (exe= in /etc/uictl/clients), and that binding is only as strong as
+#    the file: a copy the user can write, like ~/.cargo/bin/muvor, can be
+#    replaced by any process of theirs, which then claims the name.
+hits="$(grep -n '^ExecStart=' packaging/systemd/muvor-daemon.service | grep -v '=/usr/local/bin/muvor daemon$')"
+[ -z "$hits" ] && good "muvor-daemon.service runs /usr/local/bin/muvor" \
+               || bad "muvor-daemon.service runs another binary:"$'\n'"$hits"
+
 if [ "${1:-}" = "--live" ]; then
     pid="$(systemctl --user show -p MainPID --value muvor-daemon.service)"
     if [ -z "$pid" ] || [ "$pid" = 0 ]; then
@@ -70,6 +78,12 @@ if [ "${1:-}" = "--live" ]; then
                                              || bad "the daemon runs as root"
         bin="$(readlink /proc/"$pid"/exe)"
         case "$bin" in *" (deleted)") bad "the daemon runs a binary that was replaced on disk — restart it" ;; esac
+        if [ "$bin" = /usr/local/bin/muvor ] && [ "$(stat -c %u "$bin")" = 0 ] \
+           && [ $(( 0$(stat -c %a "$bin") & 022 )) = 0 ]; then
+            good "the daemon runs /usr/local/bin/muvor, root-owned, not group/world writable"
+        else
+            bad "the daemon runs $bin ($(stat -c '%U %a' "$bin" 2>/dev/null)), want root-owned /usr/local/bin/muvor"
+        fi
     fi
     sock="${XDG_RUNTIME_DIR:-/tmp}/muvor.sock"
     if [ -S "$sock" ]; then
