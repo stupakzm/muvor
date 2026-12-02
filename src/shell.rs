@@ -658,6 +658,17 @@ impl Shell {
         self.call("Marker", &()).map(drop)
     }
 
+    /// Put the dot up or take it down, keeping the keys (v14). Movement mode
+    /// shows it only while the pointer is still. A v13 shell could show the
+    /// dot and never hide it, so below 14 nothing is asked either way.
+    pub fn show_marker(&self, up: bool) -> Result<(), Error> {
+        if !self.version_at_least(14) {
+            return Ok(());
+        }
+        self.call(if up { "Marker" } else { "Unmarker" }, &())
+            .map(drop)
+    }
+
     /// What the shell's key observer has actually seen (§12.3): whether
     /// presses and releases reach it at all, and how many.
     ///

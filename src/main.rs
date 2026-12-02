@@ -3992,6 +3992,25 @@ impl Heartbeats {
     }
 }
 
+/// Whether movement mode's dot is up: only while the pointer is still, so it
+/// marks where a click will land and never trails a sweep. `follow` answers
+/// only a change, so the shell is called once per start and stop and not on
+/// every tick.
+#[derive(Default)]
+struct Dot {
+    up: bool,
+}
+
+impl Dot {
+    fn follow(&mut self, moving: bool) -> Option<bool> {
+        let want = !moving;
+        (want != self.up).then(|| {
+            self.up = want;
+            want
+        })
+    }
+}
+
 fn movement_mode(
     shell: &shell::Shell,
     client: &mut Client,
@@ -4078,6 +4097,17 @@ fn movement_mode(
     // where to go is not a dropped frame.
     let mut ticking_for = std::time::Duration::ZERO;
     let mut since = std::time::Instant::now();
+
+    // The keys are already ours, so a dot that fails costs only the dot.
+    let mut dot = Dot::default();
+    let mark = |dot: &mut Dot, moving: bool| {
+        if let Some(up) = dot.follow(moving) {
+            if let Err(e) = shell.show_marker(up) {
+                eprintln!("muvor: movement mode: the dot beside the pointer: {e}");
+            }
+        }
+    };
+    mark(&mut dot, motion.wants_tick().is_some());
 
     'mode: loop {
         let now = std::time::Instant::now();
@@ -4232,6 +4262,11 @@ fn movement_mode(
             }
         }
         let leaving = cmds.iter().any(|c| matches!(c, Cmd::Leave));
+        // Before the frame is injected, so the dot is gone as the pointer
+        // starts and not one frame behind it.
+        if !leaving {
+            mark(&mut dot, motion.wants_tick().is_some());
+        }
         // **A refused frame is not the end of the mode.** uictl refuses when
         // muvor asks faster than §3.4's budget, and the response to that is
         // to ask more slowly — not to drop the keyboard, which is what `?`
@@ -4526,6 +4561,27 @@ fn apply_motion(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_dot_is_up_only_while_the_pointer_is_still() {
+        let mut dot = Dot::default();
+        let seen: Vec<_> = [false, false, true, true, false, false, true]
+            .into_iter()
+            .map(|moving| dot.follow(moving))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                Some(true),
+                None,
+                Some(false),
+                None,
+                Some(true),
+                None,
+                Some(false)
+            ]
+        );
+    }
+
     use super::*;
 
     /// Feeds `click_again` a script of outcomes and records every timeout it

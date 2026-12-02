@@ -445,10 +445,20 @@ def run_free(keys, script):
         return f"free mode did not end cleanly: {out.strip()[-200:]!r}"
     if int(m.group(1)) == 0:
         return "free mode moved the pointer 0 times"
+    return marker_lines(since, ["on", "off"])
+
+
+def marker_lines(since, want):
+    """The shell's dot, as it logged going up and down since `since`."""
     journal = subprocess.run(["journalctl", "--user", "--since", since, "-o", "cat"],
                              capture_output=True, text=True, check=True).stdout
     marks = re.findall(r"muvor: marker (on|off)", journal)
-    return None if marks == ["on", "off"] else f"marker lines {marks}, wanted on then off"
+    return None if marks == want else f"marker lines {marks}, wanted {want}"
+
+
+# v14: movement mode's dot is up while the pointer is still, down while `l`
+# moves it, back up when it stops, and gone with the mode.
+MARKS = {"drag-knob": ["on", "off", "on", "off"]}
 
 
 def run_task(keys, overlay, page, target, script, check):
@@ -470,8 +480,12 @@ def run_task(keys, overlay, page, target, script, check):
         keys.run("tap:Escape")
         return (f"no label among {len(labels)} lands on it — detection missed it "
                 f"(target {[round(v) for v in rect]}, labels at {[(l, x, y) for l, x, y in labels]})")
+    since = f"@{time.time():.3f}"
     keys.run(script.format(L=lab, c0=lab[0], c1=lab[1] if len(lab) > 1 else ""))
-    return check(page.collect(1.5))
+    why = check(page.collect(1.5))
+    if why is None and target in MARKS:
+        why = marker_lines(since, MARKS[target])
+    return why
 
 
 def main(argv):

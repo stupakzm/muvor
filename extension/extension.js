@@ -233,6 +233,7 @@ const IFACE = `
     </method>
     <method name="GrabKeys"/>
     <method name="Marker"/>
+    <method name="Unmarker"/>
     <method name="Probe">
       <arg type="(bbuu)" direction="out" name="observation"/>
     </method>
@@ -1402,11 +1403,12 @@ export default class MuvorExtension extends Extension {
         this._enterKeyGrab();
     }
 
-    /** Put a dot beside the pointer until the keys are given back (v13).
+    /** Put a dot beside the pointer until `Unmarker` or the keys are given
+     *  back (v13).
      *
-     *  muvor asks for it in free mode, where nothing else on screen says
-     *  the keyboard is driving the pointer. The shell is not told why: what
-     *  it draws is a marker, and which mode earns one is muvor's (D5).
+     *  muvor asks for it in free mode, and in movement mode whenever the
+     *  pointer is still (v14). The shell is not told why: what it draws is
+     *  a marker, and which mode earns one, and when, is muvor's (D5).
      *
      *  **Not in the input region and not reactive**, so it can never be
      *  what a click lands on — v9's lesson about a reactive overlay over
@@ -1428,6 +1430,12 @@ export default class MuvorExtension extends Extension {
         const timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, MARKER_POLL_MS, follow);
         this._marker = {actor, timer};
         console.log('muvor: marker on');
+    }
+
+    /** Take the dot down and keep the keys (v14). A second `Marker` puts
+     *  it back, so muvor can hide it while the pointer moves. */
+    Unmarker() {
+        this._dropMarker();
     }
 
     _dropMarker() {
