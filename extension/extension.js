@@ -301,6 +301,7 @@ export default class MuvorExtension extends Extension {
         this._accelId = null;
         this._btnId = null;
         this._focusOutId = null;
+        this._filterId = 0;         /* v15: keys under someone else's grab */
         this._refocusId = 0;
         this._retaking = false;     /* `_onKeyFocusOut`'s re-entrancy guard */
         this._overlay = null;
@@ -703,6 +704,36 @@ export default class MuvorExtension extends Extension {
             'button-press-event', (_a, e) => this._onStrayButton(e));
         this._focusOutId = this._overlay.connect(
             'key-focus-out', () => this._onKeyFocusOut());
+        this._filterId = Clutter.Event.add_filter(
+            global.stage, (e, _actor) => this._onGrabbedKey(e));
+    }
+
+    /** The keys that never reach the key focus, because an application's
+     *  popup holds the stage.
+     *
+     *  **A right click opens a menu, and a Wayland menu is a ClutterGrab.**
+     *  mutter 48 takes one for every `xdg_popup` (`meta-wayland-input.c`,
+     *  `clutter_stage_grab_input_only_inactive`), and while any grab is up
+     *  `meta_display_handle_event` stops at `stage_has_grab` and clutter
+     *  delivers keys to the grab, not to the stage key focus. So movement
+     *  mode's own `r` made it deaf: `hjkl f` went to the menu and the mode
+     *  ended on the dead-man or an Escape (2026-12-07).
+     *
+     *  Event filters run before that dispatch and after mutter's own, so
+     *  this one still sees the key. It acts only while a grab that is not
+     *  ours is up — without one the key focus delivers and taking the key
+     *  here as well would send it twice. Pointer events are never taken, so
+     *  `f` still clicks the menu's items. Taking a grab of our own instead
+     *  would revoke the popup's and swallow those clicks. */
+    _onGrabbedKey(event) {
+        const type = event.type();
+        if (type !== Clutter.EventType.KEY_PRESS &&
+            type !== Clutter.EventType.KEY_RELEASE)
+            return Clutter.EVENT_PROPAGATE;
+        const grab = global.stage.get_grab_actor();
+        if (!this._overlay || !grab || grab === this._overlay)
+            return Clutter.EVENT_PROPAGATE;
+        return this._onOverlayKey(event, type === Clutter.EventType.KEY_PRESS);
     }
 
     /** One key, one direction, and which of the two jobs the overlay is
@@ -1327,6 +1358,10 @@ export default class MuvorExtension extends Extension {
          * The other two input paths are released here too, and releasing one
          * that is not held is a no-op — a v8 session never holds either. */
         this._releaseKeyFocus();
+        if (this._filterId) {
+            Clutter.Event.remove_filter(this._filterId);
+            this._filterId = 0;
+        }
         if (this._accelId) {
             global.display.disconnect(this._accelId);
             this._accelId = null;

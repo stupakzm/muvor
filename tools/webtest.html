@@ -96,6 +96,9 @@
   <div data-t="dbl-tap" class="zone" role="button" tabindex="0" aria-label="Tap twice to open">tap the label's last key again</div>
   <br>
   <div data-t="ctx-area" class="zone" role="button" tabindex="0" aria-label="Right-click for options">right-click me</div>
+  <br>
+  <div data-t="ctx-above" class="zone" role="button" tabindex="0" aria-label="Reach me from the menu">reach me with k, menu open</div>
+  <div data-t="ctx-native" class="zone" role="button" tabindex="0" aria-label="Open the real menu">right-click me, real menu</div>
 </section>
 
 <section>
@@ -176,7 +179,8 @@ document.addEventListener("input", e => report(e, { value: e.target.value }), tr
 
 for (const t of ["click", "dblclick", "contextmenu", "auxclick"])
   document.addEventListener(t, e => {
-    if (t === "contextmenu") e.preventDefault();       // a native menu would cover the page
+    // a native menu would cover the page — except where the menu is the test
+    if (t === "contextmenu" && !e.target.closest?.('[data-t="ctx-native"]')) e.preventDefault();
     if (e.target.closest?.("a")) e.preventDefault();   // stay on this page
     report(e);
   }, true);

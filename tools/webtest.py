@@ -348,6 +348,13 @@ TASKS = [
      expect("dbl-file", (lambda e: e["type"] == "dblclick", "no dblclick"))),
     ("ctx-area", ENTER + " tap:r " + LEAVE,
      expect("ctx-area", (lambda e: e["type"] == "contextmenu", "no contextmenu"))),
+    # a real context menu holds a ClutterGrab, and keys skip the key focus
+    # under it: after `r` the mode must still move (k, off the menu) and
+    # click (f dismisses the menu, the second f lands) — v15
+    ("ctx-native", ENTER + " tap:r wait:400 hold:k:900 wait:200 tap:f wait:400 tap:f " + LEAVE,
+     lambda evs: None if any(e["type"] == "contextmenu" and e["id"] == "ctx-native" for e in evs)
+     and any(e["type"] == "click" and e["id"] == "ctx-above" for e in evs)
+     else "no click reached ctx-above after the menu opened — the mode went deaf"),
     ("tri-para", ENTER + " tap:g " + LEAVE,
      expect("tri-para", (lambda e: e["type"] == "click" and e["detail"] == 3, "no triple click"))),
     ("list-scroll", ENTER + " down:a hold:j:700 up:a " + LEAVE,
