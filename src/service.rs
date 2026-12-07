@@ -127,12 +127,20 @@ fn spawn_hotkey_listener() {
     });
 }
 
-/// Connect, retrying with a capped backoff. Says so once when it starts
-/// failing and once when it recovers, so the journal is not a line every
-/// few seconds and errscan records the fault exactly once.
+/// How long the shell may take to answer before the hotkey counts as dead.
+/// The daemon starts before GNOME loads extensions, so the first attempts
+/// at every login fail by design; reporting those as errors put a fault in
+/// ERRORS.md at each login. A minute is far past any login measured here.
+const LISTENER_DEAD_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Connect, retrying with a capped backoff. Says once that it is waiting,
+/// once if the wait outlasts [`LISTENER_DEAD_AFTER`] (the only line that is
+/// a fault), and once when it recovers.
 fn connect_until_reachable() -> crate::shell::Shell {
     let mut delay = std::time::Duration::from_millis(500);
+    let started = std::time::Instant::now();
     let mut failing = false;
+    let mut reported = false;
     loop {
         // Its own connection: signals are broadcast, so this subscription
         // and the one `hint` uses for `Typed` coexist without either
@@ -146,8 +154,15 @@ fn connect_until_reachable() -> crate::shell::Shell {
             }
             Err(e) => {
                 if !failing {
-                    eprintln!("muvor daemon: no hotkey listener yet ({e}) — retrying");
+                    println!("muvor daemon: waiting for the shell's hotkey listener");
                     failing = true;
+                }
+                if !reported && started.elapsed() >= LISTENER_DEAD_AFTER {
+                    eprintln!(
+                        "muvor daemon: no hotkey listener after {} s ({e}) — the hotkey is dead until the extension answers; still retrying",
+                        LISTENER_DEAD_AFTER.as_secs()
+                    );
+                    reported = true;
                 }
                 std::thread::sleep(delay);
                 delay = (delay * 2).min(std::time::Duration::from_secs(10));
