@@ -503,8 +503,9 @@ pub fn shapes(
 
 /// What the camera offers in a whole window, given what is already explained.
 ///
-/// [`shapes`] and [`grid`] over all of `area`, keeping only the items whose centre nothing
-/// in `occupied` (tree targets, windows on top) already covers. Scanning
+/// [`shapes`] and [`grid`] over all of `area`, keeping only the items whose
+/// centre nothing in `occupied` (tree targets, windows on top) already
+/// covers and whose sides are at most a third of `area`'s. Scanning
 /// only [`opaque_block`] missed any item beside a tree target: the largest
 /// free rectangle stops at that target's edge, and the item with it
 /// (`tools/webtest.py`'s canvas, 2026-11-30).
@@ -524,7 +525,9 @@ pub fn targets_in_window(
     let fresh = |r: &Rect| !occupied.iter().any(|o| contains(*o, r.centre()));
     // Outlines first: each is one thing. A grid cell is kept only where no
     // outline already explains it, because grid's cells on a busy page can
-    // span several items.
+    // span several items, and only within the size limit `shapes` applies:
+    // a band across a third of the window is a toolbar or a page body.
+    let small = |r: &Rect| r.w <= area.w / 3 && r.h <= area.h / 3;
     let mut items: Vec<Rect> = shapes(luma, stride, area, origin, p, occupied)
         .into_iter()
         .filter(fresh)
@@ -533,6 +536,7 @@ pub fn targets_in_window(
         .into_iter()
         .filter(|g| {
             fresh(g)
+                && small(g)
                 && !items
                     .iter()
                     .any(|s| contains(*s, g.centre()) || contains(*g, s.centre()))
@@ -892,6 +896,27 @@ mod tests {
             got.iter().any(|r| contains(*r, beside)),
             "missed {beside:?}: {got:?}"
         );
+    }
+
+    /// A toolbar band or a page body is layout, not a target: LibreWolf
+    /// offered a 1918x205 band and Chromium a 1907x917 page box (2026-12-07).
+    /// A grid cell is held to the size limit [`shapes`] already applies.
+    #[test]
+    fn whole_window_drops_a_grid_cell_wider_than_a_third() {
+        let (w, h) = (600usize, 300usize);
+        // A line of text across the full width: one grid cell, 580 wide.
+        let mut rects: Vec<_> = (0..64).map(|i| (10 + i * 9, 20, 6, 10, 255)).collect();
+        rects.push((60, 150, 70, 50, 255));
+        rects.push((300, 150, 70, 50, 255));
+        let buf = paint(w, h, &rects);
+        let area = Rect::new(0, 0, w as i32, h as i32);
+        let (got, _) =
+            targets_in_window(&buf, w, area, &[], (0, 0), Params::default()).expect("items");
+        assert!(
+            got.iter().all(|r| r.w <= area.w / 3 && r.h <= area.h / 3),
+            "{got:?}"
+        );
+        assert_eq!(got.len(), 2, "{got:?}");
     }
 
     /// What the tree or a window on top already explains is not offered twice.
