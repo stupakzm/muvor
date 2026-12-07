@@ -1212,7 +1212,7 @@ fn detect_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
         enc.set_depth(png::BitDepth::Eight);
         enc.write_header()?.write_image_data(&rgb)?;
         println!();
-        println!("wrote           {path}   (yellow: the opaque block, cyan: what was found)");
+        println!("wrote           {path}   (yellow: the window scanned, cyan: what was found)");
     }
     Ok(())
 }
