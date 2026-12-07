@@ -7,6 +7,7 @@ mod announce;
 mod frame;
 mod geom;
 mod ipc;
+mod omni;
 mod service;
 mod shell;
 
@@ -1580,7 +1581,13 @@ fn assemble(
     let mut aims: Vec<Aim> = Vec::new();
     let mut screen_rects: Vec<(i32, i32, i32, i32)> = Vec::new();
     let mut hidden = 0usize;
+    // The `detector-only` trial: the tree is still read, and then ignored,
+    // so that switching back is deleting a file.
+    let only = omni::enabled();
     for (pi, pane) in panes.iter().enumerate() {
+        if only {
+            break;
+        }
         let (wx, wy) = pane.win.origin();
         for (ti, t) in pane.scan.targets.iter().enumerate() {
             let r = Rect::new(
@@ -1611,7 +1618,7 @@ fn assemble(
     // once per visible window, because `grid`'s projection is a
     // within-one-surface argument: run over a rectangle spanning two windows
     // it finds the seam between them, not the items in either.
-    let go_deep = deep || screen_rects.is_empty();
+    let go_deep = only || deep || screen_rects.is_empty();
     let mut cv: Vec<muvor_core::CvClaim> = Vec::new();
     let mut cv_pane: Vec<usize> = Vec::new();
     let mut t_deep = std::time::Duration::ZERO;
@@ -1620,6 +1627,11 @@ fn assemble(
         let shot = shell.capture()?;
         let luma = frame::decode(&shot.png, (shot.x, shot.y))?;
         let params = muvor_core::Params::for_scale(shot.scale);
+        let model = if only {
+            Some(omni::ask(&shot.png, (shot.x, shot.y), shot.scale)?)
+        } else {
+            None
+        };
         for (pi, pane) in panes.iter().enumerate() {
             let area = clip(pane.area, luma.bounds());
             if area.w <= 0 || area.h <= 0 {
@@ -1632,30 +1644,27 @@ fn assemble(
             // under one of them would be an item detected in the wrong
             // window's picture.
             let (wx, wy) = pane.win.origin();
-            let mut occupied: Vec<Rect> = pane
-                .scan
-                .targets
-                .iter()
-                .map(|t| {
-                    Rect::new(
-                        wx + t.bounds.x - pane.frame.bounds.x,
-                        wy + t.bounds.y - pane.frame.bounds.y,
-                        t.bounds.w,
-                        t.bounds.h,
-                    )
-                })
-                .filter(|r| overlaps(*r, area))
-                .collect();
+            let mut occupied: Vec<Rect> = if only {
+                Vec::new()
+            } else {
+                pane.scan
+                    .targets
+                    .iter()
+                    .map(|t| {
+                        Rect::new(
+                            wx + t.bounds.x - pane.frame.bounds.x,
+                            wy + t.bounds.y - pane.frame.bounds.y,
+                            t.bounds.w,
+                            t.bounds.h,
+                        )
+                    })
+                    .filter(|r| overlaps(*r, area))
+                    .collect()
+            };
             occupied.extend(pane.above.iter().copied().filter(|r| overlaps(*r, area)));
 
-            let Some((items, found)) = muvor_core::targets_in_window(
-                &luma.pixels,
-                luma.w,
-                area,
-                &occupied,
-                luma.origin,
-                params,
-            ) else {
+            let Some((items, found)) = camera(&luma, model.as_deref(), area, &occupied, params)
+            else {
                 say!(
                     out,
                     "  deep           {} — the tree and the stack explain every pixel",
@@ -1834,10 +1843,17 @@ fn revalidate_cv(
     let shot = shell.capture()?;
     let luma = frame::decode(&shot.png, (shot.x, shot.y))?;
     let area = clip(Rect::new(win.x, win.y, win.w, win.h), luma.bounds());
+    let only = omni::enabled();
+    let model = if only {
+        Some(omni::ask(&shot.png, (shot.x, shot.y), shot.scale)?)
+    } else {
+        None
+    };
     let mut occupied = Vec::new();
     if let Some(f) = det
         .frame_for_window(&win.title, win.pid, (win.w, win.h))?
         .value
+        .filter(|_| !only)
     {
         let (wx, wy) = win.origin();
         occupied = det
@@ -1863,9 +1879,7 @@ fn revalidate_cv(
     // The same scan `assemble` ran, or a claim it made could never be found
     // again here and every whole-window target would be refused.
     let params = muvor_core::Params::for_scale(shot.scale);
-    let Some((fresh, _)) =
-        muvor_core::targets_in_window(&luma.pixels, luma.w, area, &occupied, luma.origin, params)
-    else {
+    let Some((fresh, _)) = camera(&luma, model.as_deref(), area, &occupied, params) else {
         // The tree now explains the whole window and the camera finds
         // nothing more. Refuse: something changed enough that the detector
         // would not offer this target again.
@@ -2003,6 +2017,29 @@ fn cv_click(
         ms(t_click.elapsed())
     );
     Ok(())
+}
+
+/// Tier 2 for one window: the trained detector's boxes when the
+/// `detector-only` trial gave some, the edge camera otherwise. One function
+/// for `assemble` and `revalidate_cv`, because §4.5b must re-find a claim
+/// the way it was found or refuse every click.
+fn camera(
+    luma: &frame::Luma,
+    model: Option<&[omni::Found]>,
+    area: Rect,
+    occupied: &[Rect],
+    params: muvor_core::Params,
+) -> Option<(Vec<Rect>, muvor_core::Found)> {
+    match model {
+        Some(boxes) => {
+            let items = omni::items_in(boxes, area, occupied);
+            let n = items.len();
+            (n > 0).then_some((items, muvor_core::Found::Grid(n)))
+        }
+        None => {
+            muvor_core::targets_in_window(&luma.pixels, luma.w, area, occupied, luma.origin, params)
+        }
+    }
 }
 
 /// `r` clipped into `bounds`.
