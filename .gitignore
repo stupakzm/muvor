@@ -12,3 +12,4 @@ CLAUDE.md
 .claude/
 .orch/
 ORCH.md
+__pycache__/
