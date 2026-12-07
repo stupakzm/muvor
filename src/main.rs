@@ -1081,10 +1081,6 @@ fn detect_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     // Anything the tree explained is not for the detector to find again.
     occupied.retain(|r| overlaps(*r, area));
 
-    let t_scope = std::time::Instant::now();
-    let block = muvor_core::opaque_block(area, &occupied);
-    let t_scope = t_scope.elapsed();
-
     println!(
         "window          {} — {}  [{}]",
         found
@@ -1103,27 +1099,23 @@ fn detect_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
         occupied.len()
     );
 
-    let Some(block) = block else {
-        println!("  opaque        none — the tree explains every pixel of this window");
+    // The pixel parameters are distances, and the capture can be a
+    // different size from the rectangle it covers on a fractional scale
+    // (§5.4b), so they are scaled rather than measured in the wrong unit.
+    // The same call a hint makes, over the whole window: scanning only the
+    // largest free rectangle missed every item beside a tree target.
+    let params = muvor_core::Params::for_scale(shot.scale);
+    let t_det = std::time::Instant::now();
+    let found_cv =
+        muvor_core::targets_in_window(&luma.pixels, luma.w, area, &occupied, luma.origin, params);
+    let t_det = t_det.elapsed();
+    let Some((items, kind)) = found_cv else {
+        println!("  camera        nothing — the tree explains every pixel of this window");
         println!();
         println!("Nothing for the detector to do here, which is the good case:");
         println!("§4.4's filter and §4.5's validation already cover this window.");
         return Ok(());
     };
-    let cover = 100.0 * block.area() as f64 / area.area().max(1) as f64;
-    println!(
-        "  opaque block  {},{} {}x{}   {cover:.0}% of the window",
-        block.x, block.y, block.w, block.h
-    );
-
-    // The detector's own parameters are pixel distances, and the capture can
-    // be a different size from the rectangle it covers on a fractional
-    // scale (§5.4b). Scale them rather than silently measuring gaps in the
-    // wrong unit.
-    let params = muvor_core::Params::for_scale(shot.scale);
-    let t_det = std::time::Instant::now();
-    let (items, kind) = muvor_core::targets_in(&luma.pixels, luma.w, block, luma.origin, params);
-    let t_det = t_det.elapsed();
 
     println!();
     match kind {
@@ -1165,21 +1157,17 @@ fn detect_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
         luma.h
     );
     println!(
-        "  scope         {:>7.2}   largest rectangle the tree cannot explain",
-        ms(t_scope)
-    );
-    println!(
-        "  detect        {:>7.2}   sobel, projections, cells",
+        "  detect        {:>7.2}   outlines and grid over the window",
         ms(t_det)
     );
     println!("  ------------------------");
     println!(
         "  without capture {:>5.2}   what this would cost on a frame already in hand",
-        ms(t_dec) + ms(t_scope) + ms(t_det)
+        ms(t_dec) + ms(t_det)
     );
 
     if let Some(n) = click {
-        cv_click(n, &items, &luma, &shell, &det, &win, block, params, dry_run)?;
+        cv_click(n, &items, &luma, &shell, &det, &win, params, dry_run)?;
     }
 
     if let Some(path) = out {
@@ -1213,7 +1201,7 @@ fn detect_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         };
-        stroke(&mut rgb, block, [255, 255, 0]);
+        stroke(&mut rgb, area, [255, 255, 0]);
         for r in &items {
             stroke(&mut rgb, *r, [0, 255, 255]);
         }
@@ -1910,7 +1898,6 @@ fn cv_click(
     shell: &shell::Shell,
     det: &muvor_atspi::Detector,
     win: &shell::Window,
-    block: Rect,
     params: muvor_core::Params,
     dry_run: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -1963,14 +1950,16 @@ fn cv_click(
             .filter(|r| overlaps(*r, area))
             .collect();
     }
-    let fresh_block = muvor_core::opaque_block(area, &occupied).unwrap_or(block);
-    let (fresh, _) = muvor_core::targets_in(
+    // Re-found the way it was found; nothing found now is a refusal.
+    let fresh = muvor_core::targets_in_window(
         &fresh_luma.pixels,
         fresh_luma.w,
-        fresh_block,
+        area,
+        &occupied,
         fresh_luma.origin,
         params,
-    );
+    )
+    .map_or_else(Vec::new, |(items, _)| items);
     let verdict = muvor_core::revalidate(
         &claim,
         &fresh,
