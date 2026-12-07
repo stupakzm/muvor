@@ -135,6 +135,38 @@ collect() {
     done
 }
 
+# uictl's `make install` starts a uictld that lives about a second and HELLOs
+# as every registered name from throwaway pids, to prove each is refused. Those
+# refusals are uictl passing its own test, and they came back as muvor faults
+# after every uictl install (2026-12-04). Every real instance lives for hours,
+# so a refusal is dropped only when its uictld shut down within 5 s of
+# starting; a refusal from an instance that keeps running is a binding fault.
+drop_uictl_selftest() {
+    python3 -c '
+import re, sys
+from datetime import datetime
+lines = sys.stdin.read().splitlines()
+pid_re = re.compile(r"uictld\[(\d+)\]")
+ts_re = re.compile(r"\d{4}-\d\d-\d\dT[\d:]+[+-]\d\d:\d\d")
+start, stop = {}, {}
+for l in lines:
+    p, t = pid_re.search(l), ts_re.search(l)
+    if not (p and t):
+        continue
+    when = datetime.fromisoformat(t.group())
+    if "uictld: started (pid" in l:
+        start[p.group(1)] = when
+    elif "shutting down" in l:
+        stop.setdefault(p.group(1), when)
+brief = {p for p in start if p in stop and (stop[p] - start[p]).total_seconds() <= 5}
+for l in lines:
+    p = pid_re.search(l)
+    if p and p.group(1) in brief and "refused HELLO" in l:
+        continue
+    print(l)
+'
+}
+
 # Fingerprint: strip what varies between two reports of the same fault.
 normalise() {
     sed -E \
@@ -166,7 +198,7 @@ while IFS= read -r line; do
         printf 'block under `## Fixed` with one line saying what the cause was._\n'
     } >> "$tmp.md"
     added=$((added + 1))
-done < <(collect | grep -E "$ERR_RE")
+done < <(collect | drop_uictl_selftest | grep -E "$ERR_RE")
 
 if [ "$added" = 0 ]; then
     [ "$DRY" = 1 ] || printf '%s\n' "$NOW" > "$STAMP"
