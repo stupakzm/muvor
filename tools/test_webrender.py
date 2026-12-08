@@ -34,4 +34,13 @@ assert all(vp in w.VIEWPORTS for vp, _d, _s in v)
 
 assert w.truth_lines([(1.4, 2.6, 30, 40, "a")]) == "1 3 30 40  # web a\n"
 
+# A site that cannot be asked is not rendered, and the run goes on.
+def down(_url):
+    raise TimeoutError("The read operation timed out")
+
+
+w.fetch = down
+why = w.refusal("https://slow.test/")
+assert why and "unreachable" in why, why
+
 print("webrender: ok")

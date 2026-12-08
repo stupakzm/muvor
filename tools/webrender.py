@@ -124,7 +124,18 @@ def fetch(url):
 
 
 def refusal(url):
-    """Why this URL may not be rendered, or None."""
+    """Why this URL may not be rendered, or None.
+
+    A site that cannot be asked has not said yes: a network error while
+    checking is a refusal, logged with its cause, never a crash of the run.
+    """
+    try:
+        return checks(url)
+    except (OSError, TimeoutError) as e:  # URLError is an OSError
+        return f"unreachable: {type(e).__name__}: {e}"
+
+
+def checks(url):
     if held_out(url):
         return "held-out site"
     parts = urllib.parse.urlsplit(url)
