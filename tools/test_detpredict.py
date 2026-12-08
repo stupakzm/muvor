@@ -5,7 +5,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from detpredict import dedupe  # noqa: E402
+from detpredict import dedupe, to_boxes  # noqa: E402
 
 BUTTON = (100, 100, 40, 20, 0.9)
 
@@ -20,5 +20,11 @@ assert dedupe([BUTTON, card]) == [BUTTON, card]
 # Two neighbours in a row both stay.
 right = (150, 100, 40, 20, 0.8)
 assert dedupe([BUTTON, right]) == [BUTTON, right]
+
+# The model's corners become muvor's x y w h, rounded to pixels as omnid
+# sends them; under FLOOR goes, and copies go.
+got = to_boxes([[100.4, 100.6, 140.4, 120.6], [101, 101, 141, 121], [0, 0, 5, 5]],
+               [0.9, 0.6, 0.005])
+assert got == [(100, 101, 40, 20, 0.9)], got
 
 print("detpredict: ok")

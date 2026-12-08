@@ -40,6 +40,16 @@ def dedupe(boxes):
     return keep
 
 
+def to_boxes(xyxy, scores):
+    """Model corners and scores -> deduped `(x, y, w, h, conf)` in whole pixels."""
+    out = []
+    for (x0, y0, x1, y1), s in zip(xyxy, scores):
+        if s >= FLOOR:
+            x, y = round(x0), round(y0)
+            out.append((x, y, round(x1) - x, round(y1) - y, s))
+    return dedupe(out)
+
+
 def load(config, checkpoint, device):
     import torch
     from src.core import YAMLConfig
@@ -85,12 +95,9 @@ def main(argv):
             _, boxes, scores = post(model(tf(im).unsqueeze(0).to(device)), size)
             sync()
             times.append(time.perf_counter() - t0)
-            found = [(x0, y0, x1 - x0, y1 - y0, s)
-                     for (x0, y0, x1, y1), s in zip(boxes[0].tolist(), scores[0].tolist())
-                     if s >= FLOOR]
             with open(os.path.join(a.pred_dir, name + ".boxes"), "w") as f:
-                for b in dedupe(found):
-                    f.write("%.0f %.0f %.0f %.0f %.3f\n" % b)
+                for b in to_boxes(boxes[0].tolist(), scores[0].tolist()):
+                    f.write("%d %d %d %d %.3f\n" % b)
     print(f"{len(names)} screens -> {a.pred_dir}")
     kept = sorted(times[1:])
     if kept:
