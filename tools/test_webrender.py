@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""webrender's collection rules (plan.md §13.6), without a browser or the network."""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import webrender as w  # noqa: E402
+
+# Held-out sites are refused, subdomains included, look-alikes not.
+assert w.held_out("https://en.wikipedia.org/wiki/X")
+assert w.held_out("https://www.youtube.com/")
+assert w.held_out("https://news.ycombinator.com/")
+assert not w.held_out("https://notwikipedia.org/")
+assert not w.held_out("https://example.com/")
+
+# robots.txt, for this crawler's agent and for everyone.
+assert not w.robots_allows("User-agent: *\nDisallow: /\n", "https://a.test/x")
+assert w.robots_allows("User-agent: *\nDisallow: /private\n", "https://a.test/x")
+assert not w.robots_allows("User-agent: muvor-webrender\nDisallow: /\n", "https://a.test/x")
+assert w.robots_allows("", "https://a.test/x")
+
+# TDMRep: the header, or a matching rule in tdmrep.json.
+assert w.tdm_reserved({"tdm-reservation": "1"}, [], "/")
+assert not w.tdm_reserved({"tdm-reservation": "0"}, [], "/")
+rep = [{"location": "/news/*", "tdm-reservation": 1}]
+assert w.tdm_reserved({}, rep, "/news/today")
+assert not w.tdm_reserved({}, rep, "/about")
+
+# Three shots per URL, the first always the common desktop size, all valid.
+v = w.variants("https://example.com/")
+assert len(v) == 3 and v[0] == ((1920, 1048), False, False)
+assert all(vp in w.VIEWPORTS for vp, _d, _s in v)
+
+assert w.truth_lines([(1.4, 2.6, 30, 40, "a")]) == "1 3 30 40  # web a\n"
+
+print("webrender: ok")
