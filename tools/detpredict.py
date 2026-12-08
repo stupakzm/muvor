@@ -5,8 +5,8 @@
         CHECKPOINT IMG_DIR PRED_DIR [--config C]
 
 One `<name>.boxes` per `<name>.png` in IMG_DIR: `x y w h conf`, image px, every
-box the model returns above 0.01 — the confidence cut belongs to
-`detscore.py score --min-conf`, so one prediction run serves a whole sweep.
+box the model returns above 0.01 after `dedupe` — the confidence cut belongs
+to `detscore.py score --min-conf`, so one prediction run serves a whole sweep.
 Runs in D-FINE's venv (tools/dettrain.sh makes it); the config defaults to the
 copy dettrain.sh put in the checkout.
 """
@@ -15,18 +15,34 @@ import argparse
 import os
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from detscore import clicks, iou  # noqa: E402
+
 DFINE = os.environ.get("DFINE", os.path.expanduser("~/.local/share/muvor/dfine"))
-sys.path.insert(0, DFINE)
-
-import torch  # noqa: E402
-import torchvision.transforms as T  # noqa: E402
-from PIL import Image  # noqa: E402
-from src.core import YAMLConfig  # noqa: E402
-
 FLOOR = 0.01
+# D-FINE has no NMS, and a model this young answers one button with several
+# queries: 65% of its wrong boxes on the held-out set were such duplicates.
+OVERLAP = 0.5
+
+
+def dedupe(boxes):
+    """Keep the surest of boxes that would click the same thing.
+
+    A box goes if a surer one overlaps it by IoU > OVERLAP, or if each would
+    click the other (detscore's rule) — two boxes that land the same click are
+    one label to the user however different their shapes.
+    """
+    keep = []
+    for b in sorted(boxes, key=lambda b: -b[4]):
+        if not any(iou(b, k) > OVERLAP or (clicks(b, k) and clicks(k, b)) for k in keep):
+            keep.append(b)
+    return keep
 
 
 def load(config, checkpoint, device):
+    import torch
+    from src.core import YAMLConfig
+
     cfg = YAMLConfig(config)
     cfg.yaml_cfg["HGNetv2"]["pretrained"] = False
     state = torch.load(checkpoint, map_location="cpu")
@@ -44,6 +60,11 @@ def main(argv):
     ap.add_argument("--config", default=os.path.join(DFINE, "configs/dfine/custom/muvor_s.yml"))
     ap.add_argument("--size", type=int, default=640)
     a = ap.parse_args(argv)
+    sys.path.insert(0, DFINE)
+    import torch
+    import torchvision.transforms as T
+    from PIL import Image
+
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model, post = load(a.config, a.checkpoint, device)
     tf = T.Compose([T.Resize((a.size, a.size)), T.ToTensor()])
@@ -54,10 +75,12 @@ def main(argv):
             im = Image.open(os.path.join(a.img_dir, name + ".png")).convert("RGB")
             size = torch.tensor([im.size], device=device)
             _, boxes, scores = post(model(tf(im).unsqueeze(0).to(device)), size)
+            found = [(x0, y0, x1 - x0, y1 - y0, s)
+                     for (x0, y0, x1, y1), s in zip(boxes[0].tolist(), scores[0].tolist())
+                     if s >= FLOOR]
             with open(os.path.join(a.pred_dir, name + ".boxes"), "w") as f:
-                for (x0, y0, x1, y1), s in zip(boxes[0].tolist(), scores[0].tolist()):
-                    if s >= FLOOR:
-                        f.write(f"{x0:.0f} {y0:.0f} {x1 - x0:.0f} {y1 - y0:.0f} {s:.3f}\n")
+                for b in dedupe(found):
+                    f.write("%.0f %.0f %.0f %.0f %.3f\n" % b)
     print(f"{len(names)} screens -> {a.pred_dir}")
 
 
