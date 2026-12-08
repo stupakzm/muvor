@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""detscore's matching rule, on hand-made boxes: what counts as a found target."""
+
+import io
+import os
+import sys
+import tempfile
+from contextlib import redirect_stdout
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import detscore  # noqa: E402
+
+BUTTON = (100, 100, 40, 20)
+
+
+def found(preds, truth=(BUTTON,), min_conf=0.0):
+    t, k, ious = detscore.score(list(truth), preds, min_conf)
+    return len(ious)
+
+
+# A box on the button, and a looser one whose centre still lands on it.
+assert found([(100, 100, 40, 20, 0.9)]) == 1
+assert found([(90, 95, 60, 30, 0.9)]) == 1
+# Holds the button's centre, but its own centre is off it: a click misses.
+assert found([(110, 105, 200, 100, 0.9)]) == 0
+# Its centre is on the button, but it does not hold the button's centre.
+assert found([(100, 100, 10, 10, 0.9)]) == 0
+# One giant box over two buttons finds at most one of them.
+two = (BUTTON, (100, 130, 40, 20))
+assert found([(0, 0, 400, 400, 0.9)], two) <= 1
+# One box per target, never two hits on one target.
+assert found([(100, 100, 40, 20, 0.9), (101, 101, 40, 20, 0.8)]) == 1
+# The surest box claims a target first.
+t, k, ious = detscore.score([BUTTON], [(98, 98, 44, 24, 0.5), (100, 100, 40, 20, 0.9)], 0.0)
+assert ious == [1.0], ious
+# Below min conf the box is not offered at all, and not counted as a box.
+t, k, ious = detscore.score([BUTTON], [(100, 100, 40, 20, 0.1)], 0.25)
+assert (k, ious) == (0, []), (k, ious)
+
+# The file side: totals, and a missing answer is an error, not a zero.
+d = tempfile.mkdtemp()
+truth, pred = os.path.join(d, "t"), os.path.join(d, "p")
+os.makedirs(truth)
+os.makedirs(pred)
+with open(os.path.join(truth, "a.truth"), "w") as f:
+    f.write("# two buttons\n100 100 40 20\n100 130 40 20\n")
+with open(os.path.join(pred, "a.boxes"), "w") as f:
+    f.write("100 100 40 20 0.900\n500 500 10 10 0.800\n")
+out = io.StringIO()
+with redirect_stdout(out):
+    detscore.cmd_score(truth, pred, 0.25)
+all_line = out.getvalue().splitlines()[-1].split()
+assert all_line[:6] == ["ALL", "2", "2", "1", "0.500", "0.500"], all_line
+
+with open(os.path.join(truth, "b.truth"), "w") as f:
+    f.write("1 1 5 5\n")
+try:
+    with redirect_stdout(io.StringIO()):
+        detscore.cmd_score(truth, pred, 0.25)
+    raise AssertionError("a screen with no .boxes was scored")
+except FileNotFoundError:
+    pass
+
+print("detscore: ok")
