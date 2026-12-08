@@ -91,14 +91,21 @@ EXTRACT = r"""
     if (underStrong.has(e) || (holder.has(e) && !e.matches(STRONG))) continue;
     const s = getComputedStyle(e);
     if (s.visibility !== 'visible' || +s.opacity < 0.1) continue;
-    const r = e.getBoundingClientRect();
-    const x0 = Math.max(0, r.left), y0 = Math.max(0, r.top);
-    const x1 = Math.min(W, r.right), y1 = Math.min(H, r.bottom);
-    if (x1 - x0 < 4 || y1 - y0 < 4) continue;
-    // Something drawn over its centre (a banner, a modal) takes the click.
-    const hit = deepHit((x0 + x1) / 2, (y0 + y1) / 2);
-    if (!holds(e, hit)) continue;
-    out.push([x0, y0, x1 - x0, y1 - y0, e.tagName.toLowerCase() + (e.getAttribute('role') ? ':' + e.getAttribute('role') : '')]);
+    // A link that wraps has one rect per line, and its bounding box's centre
+    // can be blank space beside a short last line: box the widest line whose
+    // centre takes the click, so the box's centre is a click that lands.
+    const rects = e.getClientRects().length > 1 ? [...e.getClientRects()] : [e.getBoundingClientRect()];
+    let best = null;
+    for (const r of rects) {
+      const x0 = Math.max(0, r.left), y0 = Math.max(0, r.top);
+      const x1 = Math.min(W, r.right), y1 = Math.min(H, r.bottom);
+      if (x1 - x0 < 4 || y1 - y0 < 4) continue;
+      // Something drawn over its centre (a banner, a modal) takes the click.
+      if (!holds(e, deepHit((x0 + x1) / 2, (y0 + y1) / 2))) continue;
+      if (!best || (x1 - x0) * (y1 - y0) > best[2] * best[3]) best = [x0, y0, x1 - x0, y1 - y0];
+    }
+    if (!best) continue;
+    out.push([...best, e.tagName.toLowerCase() + (e.getAttribute('role') ? ':' + e.getAttribute('role') : '')]);
   }
   return out;
 }
@@ -333,6 +340,8 @@ FIXTURE = """<!doctype html><body style="margin:0;font:16px sans-serif">
   <button style="position:absolute;left:110px;top:10px;width:80px;height:30px">reject</button></div>
 <script>document.getElementById('host').attachShadow({mode:'open'})
   .innerHTML='<button style="width:90px;height:30px">in shadow</button>'</script>
+<p style="position:absolute;left:500px;top:150px;width:160px;margin:0;line-height:40px">filler text
+  <a id=wrap href="#">sign in or set up</a></p>
 <iframe style="position:absolute;left:500px;top:400px;width:200px;height:100px;border:0"
   srcdoc="<body style='margin:0'><button style='margin:10px;width:80px;height:30px'>in frame</button></body>"></iframe>
 </body>"""
@@ -347,13 +356,23 @@ def selftest():
         page.set_content(FIXTURE)
         page.wait_for_timeout(300)
         boxes = extract(page)
+        frags = page.evaluate("[...document.getElementById('wrap').getClientRects()]"
+                              ".map(r => [r.left, r.top, r.width, r.height])")
         browser.close()
+    # A link that wraps is boxed by its widest line, not its bounding box:
+    # that box's centre is blank space, which both hid the link from the
+    # occlusion test (GOV.UK lost every two-line link) and misses a click.
+    assert len(frags) == 2, frags
+    widest = [round(v) for v in max(frags, key=lambda r: r[2] * r[3])]
+    wrapped = [[round(v) for v in b[:4]] for b in boxes if b[1] > 140 and b[1] < 250]
+    assert wrapped == [widest], f"wrapped link boxed {wrapped}, want {widest}"
     got = sorted((round(x), round(y)) for x, y, _w, _h, _t in boxes)
     # link, button, the card as ONE target, the pointer div; not the hidden,
     # covered or off-screen buttons, nor plain text. The shadow-DOM and
     # iframe buttons are where consent dialogs and web components live.
     # A focusable banner gives way to the buttons inside it.
     want = [(10, 10), (10, 50), (10, 100), (20, 310), (120, 310), (300, 10), (500, 300), (510, 410)]
+    want = sorted(want + [tuple(widest[:2])])
     assert got == want, f"boxed {got}, want {want}"
     # A bot wall drawn inside an iframe is still a bot wall.
     with sync_playwright() as p:
