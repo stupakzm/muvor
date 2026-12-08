@@ -25,6 +25,7 @@ The corpus stays outside the repo and is never shared (§13.6).
 import datetime
 import fnmatch
 import hashlib
+import http.client
 import json
 import os
 import sys
@@ -224,7 +225,9 @@ def refusal(url):
     """
     try:
         return checks(url)
-    except (OSError, ValueError) as e:  # URLError is an OSError; a bad host, InvalidURL and UnicodeError are ValueErrors
+    # URLError is an OSError; a bad host, InvalidURL and UnicodeError are
+    # ValueErrors; a body cut short (IncompleteRead) is an HTTPException.
+    except (OSError, ValueError, http.client.HTTPException) as e:
         return f"unreachable: {type(e).__name__}: {e}"
 
 

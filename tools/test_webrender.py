@@ -69,4 +69,15 @@ w.fetch = bad_host
 why = w.refusal("https://quickconnect.to/")
 assert why and "unreachable" in why, why
 
+# A server that drops a chunked answer midway raises an HTTPException, which
+# is neither: it killed the web3 run at URL 369.
+def cut_short(_url):
+    import http.client
+    raise http.client.IncompleteRead(b"x" * 10)
+
+
+w.fetch = cut_short
+why = w.refusal("https://chunked.test/")
+assert why and "unreachable" in why, why
+
 print("webrender: ok")
