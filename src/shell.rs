@@ -90,12 +90,11 @@ pub struct Window {
     /// (§5.1h, extension v7 and later).
     ///
     /// `x, y, w, h` above is the frame rect, which is the window without the
-    /// shadow — and the accessibility frame is measured against the buffer.
-    /// Adding a window-relative a11y bound to the frame origin therefore
-    /// lands ~26 px out on any window that draws a shadow, and §4.5 cannot
-    /// catch it because the claim is built and validated in a11y space and
-    /// the error arrives afterwards. **Use [`Window::origin`], never `x, y`,
-    /// for the correction.**
+    /// shadow. GTK3 measures its accessibility frame against the buffer and
+    /// GTK4 against the frame, so the wrong corner lands 26–60 px out on any
+    /// window that draws a shadow, and §4.5 cannot catch it because the claim
+    /// is built and validated in a11y space and the error arrives afterwards.
+    /// **Use [`Window::origin`], never `x, y`, for the correction.**
     ///
     /// Zero from an older extension, which is why `origin` falls back.
     pub buffer: (i32, i32, i32, i32),
@@ -111,33 +110,44 @@ pub struct Window {
     pub showing: bool,
 }
 
+fn dist(a: (i32, i32), b: (i32, i32)) -> i32 {
+    (a.0 - b.0).abs().max((a.1 - b.1).abs())
+}
+
 impl Window {
     pub fn is_none(&self) -> bool {
         self.w == 0 && self.h == 0
     }
 
     /// The corner a window-relative accessibility bound must be added to
-    /// (§5.1h).
+    /// (§5.1h), given the size of the a11y frame those bounds came with.
     ///
-    /// The buffer origin when the extension reports one, the frame origin
-    /// otherwise — a v6 shell answers with zeros and the old, slightly wrong
-    /// arithmetic is still better than an origin at `0,0`.
-    pub const fn origin(&self) -> (i32, i32) {
-        if self.buffer.2 > 0 && self.buffer.3 > 0 {
+    /// Toolkits disagree about which rectangle their bounds count from.
+    /// GTK3 measures against the **buffer**, shadow included (§5.1h, 26 px);
+    /// GTK4 against the **frame**, without it (2026-12-08, ~60 px on
+    /// Calculator and Settings). The a11y frame's own size says which: it is
+    /// the size of the rectangle it counts from, so the nearer of the two
+    /// sizes wins. A maximized window draws no shadow and an older extension
+    /// sends no buffer; both leave one rectangle and one answer.
+    pub fn origin(&self, a11y: (i32, i32)) -> (i32, i32) {
+        if self.has_buffer()
+            && dist(a11y, (self.buffer.2, self.buffer.3)) < dist(a11y, (self.w, self.h))
+        {
             (self.buffer.0, self.buffer.1)
         } else {
             (self.x, self.y)
         }
     }
 
-    /// The size the accessibility frame should agree with — the buffer's,
-    /// for the same reason.
-    pub const fn a11y_size(&self) -> (i32, i32) {
-        if self.buffer.2 > 0 && self.buffer.3 > 0 {
-            (self.buffer.2, self.buffer.3)
-        } else {
-            (self.w, self.h)
-        }
+    /// The a11y frame is the size of the buffer or of the frame. Neither
+    /// means `origin` chose the nearer of two wrong corners.
+    pub fn agrees(&self, a11y: (i32, i32)) -> bool {
+        dist(a11y, (self.w, self.h)) <= 8
+            || (self.has_buffer() && dist(a11y, (self.buffer.2, self.buffer.3)) <= 8)
+    }
+
+    const fn has_buffer(&self) -> bool {
+        self.buffer.2 > 0 && self.buffer.3 > 0
     }
 }
 
@@ -842,7 +852,57 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::{Outcome, decode_signal};
+    use super::{Outcome, Window, decode_signal};
+
+    fn window(frame: (i32, i32, i32, i32), buffer: (i32, i32, i32, i32)) -> Window {
+        Window {
+            title: String::new(),
+            x: frame.0,
+            y: frame.1,
+            w: frame.2,
+            h: frame.3,
+            pid: 1,
+            wm_class: String::new(),
+            buffer,
+            minimized: false,
+            showing: true,
+        }
+    }
+
+    /// §5.1h's case, measured on a GTK3 dialog: the a11y frame is the size of
+    /// the BUFFER (shadow included), so bounds count from the buffer corner.
+    #[test]
+    fn an_a11y_frame_the_size_of_the_buffer_counts_from_the_buffer() {
+        let w = window((748, 345, 424, 422), (722, 322, 476, 474));
+        assert_eq!(w.origin((476, 474)), (722, 322));
+        assert!(w.agrees((476, 474)));
+    }
+
+    /// GTK4, measured 2026-12-08 on Calculator and Settings: the a11y frame
+    /// is the size of the FRAME, so bounds count from the frame corner —
+    /// the buffer corner put every target ~60 px up and left, and only on
+    /// windows that are not maximized, where a shadow is drawn.
+    #[test]
+    fn an_a11y_frame_the_size_of_the_frame_counts_from_the_frame() {
+        let w = window((780, 248, 360, 616), (718, 190, 484, 740));
+        assert_eq!(w.origin((360, 616)), (780, 248));
+        assert!(w.agrees((360, 616)));
+        assert!(!w.agrees((600, 300)));
+    }
+
+    /// A maximized window draws no shadow and an old extension sends no
+    /// buffer: either way there is one corner.
+    #[test]
+    fn with_one_rectangle_there_is_one_corner() {
+        assert_eq!(
+            window((0, 32, 1920, 1048), (0, 32, 1920, 1048)).origin((1920, 1048)),
+            (0, 32)
+        );
+        assert_eq!(
+            window((10, 20, 300, 200), (0, 0, 0, 0)).origin((300, 200)),
+            (10, 20)
+        );
+    }
 
     fn signal(member: &str, body: &str) -> zbus::message::Message {
         zbus::message::Message::signal(super::OBJECT_PATH, super::IFACE, member)

@@ -743,11 +743,14 @@ fn sample_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     // is near-zero on every toolkit measured and is subtracted rather than
     // assumed because "near" is not "is".
     let (fx, fy) = frame.as_ref().map_or((0, 0), |f| (f.bounds.x, f.bounds.y));
-    // `win.origin()`, not `win.x, win.y` — §5.1h. The frame rect is the
-    // window without its client-side shadow and the a11y frame is measured
-    // against the *buffer*, which includes it, so on any window that draws a
-    // shadow these are different corners by ~26 px.
-    let (wx, wy) = win.origin();
+    // `win.origin(..)`, not `win.x, win.y` — §5.1h: GTK3 counts from the
+    // buffer (shadow included), GTK4 from the frame, and the a11y frame's
+    // size says which.
+    let (wx, wy) = win.origin(
+        frame
+            .as_ref()
+            .map_or((win.w, win.h), |f| (f.bounds.w, f.bounds.h)),
+    );
     let to_screen = |x: i32, y: i32| (wx + x - fx, wy + y - fy);
 
     let same_window = !win_after.is_none()
@@ -819,7 +822,7 @@ fn sample_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
             // a detector against a systematic offset.
             j.push_str(&format!(
                 "    \"size_agrees\": {}\n",
-                (f.bounds.w - win.w).abs() <= 8 && (f.bounds.h - win.h).abs() <= 8
+                win.agrees((f.bounds.w, f.bounds.h))
             ));
         }
         // D16's case, and the reason this command does not just call `hint`.
@@ -1049,7 +1052,7 @@ fn detect_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     let (mut occupied, provenance) = match &found.value {
         Some(f) => {
             let scan = det.targets(f, None, true)?.value;
-            let (wx, wy) = win.origin(); // §5.1h, not win.x/win.y
+            let (wx, wy) = win.origin((f.bounds.w, f.bounds.h)); // §5.1h, not win.x/win.y
             let to_screen = |x: i32, y: i32| (wx + x - f.bounds.x, wy + y - f.bounds.y);
             let rects = scan
                 .targets
@@ -1588,7 +1591,7 @@ fn assemble(
         if only {
             break;
         }
-        let (wx, wy) = pane.win.origin();
+        let (wx, wy) = pane.win.origin((pane.frame.bounds.w, pane.frame.bounds.h));
         for (ti, t) in pane.scan.targets.iter().enumerate() {
             let r = Rect::new(
                 wx + t.bounds.x - pane.frame.bounds.x,
@@ -1643,7 +1646,7 @@ fn assemble(
             // windows on top explain their own pixels, and a CV item found
             // under one of them would be an item detected in the wrong
             // window's picture.
-            let (wx, wy) = pane.win.origin();
+            let (wx, wy) = pane.win.origin((pane.frame.bounds.w, pane.frame.bounds.h));
             let mut occupied: Vec<Rect> = if only {
                 Vec::new()
             } else {
@@ -1855,7 +1858,7 @@ fn revalidate_cv(
         .value
         .filter(|_| !only)
     {
-        let (wx, wy) = win.origin();
+        let (wx, wy) = win.origin((f.bounds.w, f.bounds.h));
         occupied = det
             .targets(&f, None, true)?
             .value
@@ -3035,19 +3038,20 @@ fn hint(
                 "                 window was found by title alone — a guess, not identity."
             );
         }
-        let (aw, ah) = pane.win.a11y_size();
-        if (pane.frame.bounds.w - aw).abs() > 8 || (pane.frame.bounds.h - ah).abs() > 8 {
-            // Against the BUFFER size since v7 (§5.1h). This used to fire on
-            // every window with a client-side shadow — the a11y frame is the
-            // buffer and it was being compared to the frame rect, which is
-            // the buffer minus the shadow. A warning that fires on the
-            // normal case is a warning nobody reads, and underneath it was a
-            // real 26 px error in the origin.
+        let a11y = (pane.frame.bounds.w, pane.frame.bounds.h);
+        if !pane.win.agrees(a11y) {
+            // The a11y frame is the size of the buffer (GTK3) or of the frame
+            // (GTK4), and `origin` counts from whichever it matches (§5.1h).
+            // Matching neither, it picked the nearer of two wrong corners.
             say!(
                 out,
-                "  MISMATCH       a11y says {}x{}, the compositor's buffer says {aw}x{ah} — the",
-                pane.frame.bounds.w,
-                pane.frame.bounds.h
+                "  MISMATCH       a11y says {}x{}, the compositor's frame {}x{} and buffer {}x{} — the",
+                a11y.0,
+                a11y.1,
+                pane.win.w,
+                pane.win.h,
+                pane.win.buffer.2,
+                pane.win.buffer.3
             );
             say!(
                 out,
@@ -3287,7 +3291,7 @@ fn hint(
             // look exactly like §4.5 working.
             let pane = &panes[pi];
             let target = &pane.scan.targets[i];
-            let (wx, wy) = pane.win.origin();
+            let (wx, wy) = pane.win.origin((pane.frame.bounds.w, pane.frame.bounds.h));
             // `place_all` worked in screen space, and a `Claim` is
             // window-relative (D13) — the same 32 px that made M5's click
             // land, in reverse.
