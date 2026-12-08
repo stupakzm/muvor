@@ -214,7 +214,7 @@ def refusal(url):
     """
     try:
         return checks(url)
-    except (OSError, TimeoutError) as e:  # URLError is an OSError
+    except (OSError, ValueError) as e:  # URLError is an OSError; a bad host, InvalidURL and UnicodeError are ValueErrors
         return f"unreachable: {type(e).__name__}: {e}"
 
 

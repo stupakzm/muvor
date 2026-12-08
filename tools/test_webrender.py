@@ -54,4 +54,14 @@ w.fetch = down
 why = w.refusal("https://slow.test/")
 assert why and "unreachable" in why, why
 
+# A malformed host on the way (urllib raises UnicodeError, a ValueError)
+# is the same: refused with its cause, the run goes on.
+def bad_host(_url):
+    raise UnicodeEncodeError("idna", ".x", 0, 1, "label empty")
+
+
+w.fetch = bad_host
+why = w.refusal("https://quickconnect.to/")
+assert why and "unreachable" in why, why
+
 print("webrender: ok")
