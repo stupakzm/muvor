@@ -132,24 +132,38 @@ def extract(page):
     """
     boxes = page.evaluate(EXTRACT)
     vw, vh = page.viewport_size["width"], page.viewport_size["height"]
+    from playwright.sync_api import Error
+
     for frame in page.frames[1:]:
-        el = frame.frame_element()
-        # An iframe something else covers takes no clicks, same as a button.
-        if not el.evaluate(
-            "e => { const r = e.getBoundingClientRect();"
-            " const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);"
-            " return h === e; }"
-        ):
-            continue
-        bb = el.bounding_box()
-        if not bb:
-            continue
-        for x, y, w, h, tag in frame.evaluate(EXTRACT):
-            x0, y0 = max(bb["x"] + x, bb["x"], 0), max(bb["y"] + y, bb["y"], 0)
-            x1 = min(bb["x"] + x + w, bb["x"] + bb["width"], vw)
-            y1 = min(bb["y"] + y + h, bb["y"] + bb["height"], vh)
-            if x1 - x0 >= 4 and y1 - y0 >= 4:
-                boxes.append([x0, y0, x1 - x0, y1 - y0, "frame:" + tag])
+        try:
+            boxes += frame_boxes(frame, vw, vh)
+        except Error as e:
+            # Removed between listing and reading: no longer on screen.
+            if "detached" not in str(e):
+                raise
+    return boxes
+
+
+def frame_boxes(frame, vw, vh):
+    """One frame's boxes in page pixels, clipped to the frame and the viewport."""
+    boxes = []
+    el = frame.frame_element()
+    # An iframe something else covers takes no clicks, same as a button.
+    if not el.evaluate(
+        "e => { const r = e.getBoundingClientRect();"
+        " const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);"
+        " return h === e; }"
+    ):
+        return boxes
+    bb = el.bounding_box()
+    if not bb:
+        return boxes
+    for x, y, w, h, tag in frame.evaluate(EXTRACT):
+        x0, y0 = max(bb["x"] + x, bb["x"], 0), max(bb["y"] + y, bb["y"], 0)
+        x1 = min(bb["x"] + x + w, bb["x"] + bb["width"], vw)
+        y1 = min(bb["y"] + y + h, bb["y"] + bb["height"], vh)
+        if x1 - x0 >= 4 and y1 - y0 >= 4:
+            boxes.append([x0, y0, x1 - x0, y1 - y0, "frame:" + tag])
     return boxes
 
 
@@ -350,6 +364,23 @@ def selftest():
         clean = is_bot_wall(page)
         browser.close()
     assert walled and not clean, (walled, clean)
+
+    # A frame removed between listing and reading (ads, consent scripts do
+    # this) is gone from the screen: its boxes are skipped, the page kept.
+    from playwright.sync_api import Error
+
+    class Gone:
+        def frame_element(self):
+            raise Error("Frame.frame_element: Frame was detached")
+
+    class Page:
+        viewport_size = {"width": 800, "height": 600}
+        frames = [None, Gone()]
+
+        def evaluate(self, _js):
+            return [[1, 2, 30, 40, "button"]]
+
+    assert extract(Page()) == [[1, 2, 30, 40, "button"]]
     print("webrender selftest: ok")
 
 
