@@ -14,6 +14,7 @@ copy dettrain.sh put in the checkout.
 import argparse
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from detscore import clicks, iou  # noqa: E402
@@ -70,11 +71,20 @@ def main(argv):
     tf = T.Compose([T.Resize((a.size, a.size)), T.ToTensor()])
     os.makedirs(a.pred_dir, exist_ok=True)
     names = sorted(f[:-4] for f in os.listdir(a.img_dir) if f.endswith(".png"))
+    # Model time is §13.2's acceptance number (<= 30 ms): resize to tensor on
+    # the device, forward, postprocess; not the PNG decode, which the shell's
+    # capture path owns (phase 4). The first call warms CUDA and is not kept.
+    times = []
     with torch.no_grad():
         for name in names:
             im = Image.open(os.path.join(a.img_dir, name + ".png")).convert("RGB")
             size = torch.tensor([im.size], device=device)
+            sync = torch.cuda.synchronize if device == "cuda" else (lambda: None)
+            sync()
+            t0 = time.perf_counter()
             _, boxes, scores = post(model(tf(im).unsqueeze(0).to(device)), size)
+            sync()
+            times.append(time.perf_counter() - t0)
             found = [(x0, y0, x1 - x0, y1 - y0, s)
                      for (x0, y0, x1, y1), s in zip(boxes[0].tolist(), scores[0].tolist())
                      if s >= FLOOR]
@@ -82,6 +92,10 @@ def main(argv):
                 for b in dedupe(found):
                     f.write("%.0f %.0f %.0f %.0f %.3f\n" % b)
     print(f"{len(names)} screens -> {a.pred_dir}")
+    kept = sorted(times[1:])
+    if kept:
+        print(f"model time on {device}: median {kept[len(kept) // 2] * 1000:.1f} ms, "
+              f"worst {kept[-1] * 1000:.1f} ms over {len(kept)} screens")
 
 
 if __name__ == "__main__":
