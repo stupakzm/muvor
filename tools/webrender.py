@@ -58,15 +58,27 @@ EXTRACT = r"""
     + ' [role=slider], [onclick], [tabindex]:not([tabindex="-1"]), [contenteditable=true]';
   const W = innerWidth, H = innerHeight;
   const pointer = e => e && e.nodeType === 1 && getComputedStyle(e).cursor === 'pointer';
+  // Web components keep their buttons in shadow roots, which
+  // querySelectorAll never enters; crossing them needs `host` for a parent.
+  const up = n => n.parentElement || (n.getRootNode && n.getRootNode().host) || null;
+  const all = [];
+  const walk = root => { for (const e of root.querySelectorAll('*')) { all.push(e); if (e.shadowRoot) walk(e.shadowRoot); } };
+  walk(document);
   const picked = new Set();
-  for (const e of document.querySelectorAll('*')) {
-    if (e.matches(SEL) || (pointer(e) && !pointer(e.parentElement))) picked.add(e);
+  for (const e of all) {
+    if (e.matches(SEL) || (pointer(e) && !pointer(up(e)))) picked.add(e);
   }
+  const deepHit = (x, y) => {
+    let h = document.elementFromPoint(x, y);
+    while (h && h.shadowRoot) { const i = h.shadowRoot.elementFromPoint(x, y); if (!i || i === h) break; h = i; }
+    return h;
+  };
+  const holds = (e, n) => { for (; n; n = n.parentNode || n.host) if (n === e) return true; return false; };
   const out = [];
   for (const e of picked) {
     // The outermost clickable wins: a link around a card is one target.
-    let a = e.parentElement, inside = false;
-    while (a) { if (picked.has(a)) { inside = true; break; } a = a.parentElement; }
+    let a = up(e), inside = false;
+    while (a) { if (picked.has(a)) { inside = true; break; } a = up(a); }
     if (inside) continue;
     const s = getComputedStyle(e);
     if (s.visibility !== 'visible' || +s.opacity < 0.1) continue;
@@ -75,13 +87,56 @@ EXTRACT = r"""
     const x1 = Math.min(W, r.right), y1 = Math.min(H, r.bottom);
     if (x1 - x0 < 4 || y1 - y0 < 4) continue;
     // Something drawn over its centre (a banner, a modal) takes the click.
-    const hit = document.elementFromPoint((x0 + x1) / 2, (y0 + y1) / 2);
-    if (!hit || !(e === hit || e.contains(hit))) continue;
+    const hit = deepHit((x0 + x1) / 2, (y0 + y1) / 2);
+    if (!holds(e, hit)) continue;
     out.push([x0, y0, x1 - x0, y1 - y0, e.tagName.toLowerCase() + (e.getAttribute('role') ? ':' + e.getAttribute('role') : '')]);
   }
   return out;
 }
 """
+
+
+# Shown instead of the page to a client the site takes for a bot. The site
+# has said no, and there is nothing on it to learn from.
+BOT_WALL = (
+    "verify you are human", "performing security verification", "not a robot",
+    "unusual activity from your device", "access is temporarily restricted",
+    "checking your browser", "access denied",
+)
+
+
+def bot_wall(text):
+    t = text.lower()
+    return any(s in t for s in BOT_WALL)
+
+
+def extract(page):
+    """Boxes from the page and from every frame drawn on it, in page pixels.
+
+    Consent dialogs live in iframes: missed, their buttons would be
+    labelled background on exactly the screens that show them.
+    """
+    boxes = page.evaluate(EXTRACT)
+    vw, vh = page.viewport_size["width"], page.viewport_size["height"]
+    for frame in page.frames[1:]:
+        el = frame.frame_element()
+        # An iframe something else covers takes no clicks, same as a button.
+        if not el.evaluate(
+            "e => { const r = e.getBoundingClientRect();"
+            " const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);"
+            " return h === e; }"
+        ):
+            continue
+        bb = el.bounding_box()
+        if not bb:
+            continue
+        for x, y, w, h, tag in frame.evaluate(EXTRACT):
+            x0, y0 = max(bb["x"] + x, bb["x"], 0), max(bb["y"] + y, bb["y"], 0)
+            x1 = min(bb["x"] + x + w, bb["x"] + bb["width"], vw)
+            y1 = min(bb["y"] + y + h, bb["y"] + bb["height"], vh)
+            if x1 - x0 >= 4 and y1 - y0 >= 4:
+                boxes.append([x0, y0, x1 - x0, y1 - y0, "frame:" + tag])
+    return boxes
 
 
 def host(url):
@@ -171,7 +226,9 @@ def shoot(browser, url, viewport, dark, scroll):
         if scroll:
             page.mouse.wheel(0, viewport[1] * 0.8)
             page.wait_for_timeout(700)
-        return page.url, page.screenshot(), page.evaluate(EXTRACT)
+        if bot_wall(page.inner_text("body")[:20000]):
+            return page.url, None, None
+        return page.url, page.screenshot(), extract(page)
     finally:
         ctx.close()
 
@@ -185,7 +242,8 @@ def variants(url):
 
 def log(out, *cols):
     with open(os.path.join(out, "manifest.tsv"), "a") as f:
-        f.write("\t".join([datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), *map(str, cols)]) + "\n")
+        cells = [datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), *map(str, cols)]
+        f.write("\t".join(" ".join(c.split()) for c in cells) + "\n")
 
 
 def run(urls_file, out):
@@ -209,6 +267,10 @@ def run(urls_file, out):
                 except Exception as e:  # one page's failure is logged, not fatal to the run
                     log(out, "FAIL", url, f"{type(e).__name__}: {str(e)[:120]}")
                     print(f"fail  {url}: {type(e).__name__}")
+                    break
+                if png is None:
+                    log(out, "SKIP", url, "bot wall")
+                    print(f"skip  {url}: bot wall")
                     break
                 if held_out(final):
                     log(out, "SKIP", url, f"redirected to held-out {host(final)}")
@@ -234,6 +296,11 @@ FIXTURE = """<!doctype html><body style="margin:0;font:16px sans-serif">
 <div style="position:absolute;left:290px;top:190px;width:120px;height:60px;background:#fff"></div>
 <button style="position:absolute;left:10px;top:2000px">below the fold</button>
 <p style="position:absolute;left:500px;top:10px">plain text</p>
+<div id=host style="position:absolute;left:500px;top:300px"></div>
+<script>document.getElementById('host').attachShadow({mode:'open'})
+  .innerHTML='<button style="width:90px;height:30px">in shadow</button>'</script>
+<iframe style="position:absolute;left:500px;top:400px;width:200px;height:100px;border:0"
+  srcdoc="<body style='margin:0'><button style='margin:10px;width:80px;height:30px'>in frame</button></body>"></iframe>
 </body>"""
 
 
@@ -244,12 +311,14 @@ def selftest():
         browser = p.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
         page = browser.new_page(viewport={"width": 800, "height": 600})
         page.set_content(FIXTURE)
-        boxes = page.evaluate(EXTRACT)
+        page.wait_for_timeout(300)
+        boxes = extract(page)
         browser.close()
     got = sorted((round(x), round(y)) for x, y, _w, _h, _t in boxes)
     # link, button, the card as ONE target, the pointer div; not the hidden,
-    # covered or off-screen buttons, nor plain text.
-    want = [(10, 10), (10, 50), (10, 100), (300, 10)]
+    # covered or off-screen buttons, nor plain text. The shadow-DOM and
+    # iframe buttons are where consent dialogs and web components live.
+    want = [(10, 10), (10, 50), (10, 100), (300, 10), (500, 300), (510, 410)]
     assert got == want, f"boxed {got}, want {want}"
     print("webrender selftest: ok")
 

@@ -34,6 +34,17 @@ assert all(vp in w.VIEWPORTS for vp, _d, _s in v)
 
 assert w.truth_lines([(1.4, 2.6, 30, 40, "a")]) == "1 3 30 40  # web a\n"
 
+# A bot wall is the site saying no, and a screen of nothing to learn from.
+assert w.bot_wall("Performing security verification ... not a bot")
+assert w.bot_wall("We detected unusual activity from your device or network.")
+assert not w.bot_wall("Download GIMP 3.0 for free")
+
+# The manifest stays one row per entry, whatever an error message holds.
+d = __import__("tempfile").mkdtemp()
+w.log(d, "FAIL", "https://a.test/", "Error: goto\nCall log:\n\t- navigating")
+rows = open(os.path.join(d, "manifest.tsv")).read().splitlines()
+assert len(rows) == 1 and rows[0].count("\t") == 3, rows
+
 # A site that cannot be asked is not rendered, and the run goes on.
 def down(_url):
     raise TimeoutError("The read operation timed out")
