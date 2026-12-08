@@ -30,4 +30,13 @@ assert detlabel.under(nested, 15, 15) == 1
 assert detlabel.under(nested, 400, 400) == 0
 assert detlabel.under(nested, 600, 600) is None
 
+# A broken line names its file and line, not a bare float() error.
+with open(p, "w") as f:
+    f.write("# DRAFT\n1 2 3 4  # tree button: 8 x 8\n10 mines\n")
+try:
+    detlabel.load(p)
+    raise AssertionError("a broken line loaded")
+except ValueError as e:
+    assert f"{p}:3" in str(e), e
+
 print("detlabel: ok")

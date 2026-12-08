@@ -29,12 +29,15 @@ def load(path):
     """(checked, [(x, y, w, h, comment)]) from a .truth file."""
     boxes, checked = [], False
     with open(path) as f:
-        for line in f:
+        for n, line in enumerate(f, 1):
             body, _, note = line.partition("#")
             if not body.strip():
                 checked = checked or line.startswith(CHECKED)
                 continue
-            x, y, w, h = (float(v) for v in body.split())
+            try:
+                x, y, w, h = (float(v) for v in body.split())
+            except ValueError:
+                raise ValueError(f"{path}:{n}: want `x y w h  # note`, got {line.strip()!r}") from None
             boxes.append((x, y, w, h, note.strip()))
     return checked, boxes
 
