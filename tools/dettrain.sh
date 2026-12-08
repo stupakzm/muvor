@@ -2,7 +2,7 @@
 # Train the own detector (plan.md §13.3 phase 2): D-FINE-S, one class, from
 # COCO-only weights — never the Objects365 ones (§13.5).
 #
-#   bash tools/dettrain.sh [COCO_DIR] [extra train.py args...]
+#   [CONFIG=muvor_s960] bash tools/dettrain.sh [COCO_DIR] [extra train.py args...]
 #
 # COCO_DIR is detcoco.py's output (default ~/tmp/muvor-train/coco). D-FINE
 # lives outside the repo, like render/ and omni/: ~/.local/share/muvor/dfine,
@@ -30,7 +30,10 @@ if [ ! -f "$weights" ]; then
         https://github.com/Peterande/storage/releases/download/dfinev1.0/dfine_s_coco.pth
     mv "$weights.part" "$weights"
 fi
-sed "s|COCO_DIR|$coco|" "$here/dfine/muvor_s.yml" >"$dfine/configs/dfine/custom/muvor_s.yml"
+config=${CONFIG:-muvor_s}
+for y in "$here"/dfine/*.yml; do
+    sed "s|COCO_DIR|$coco|" "$y" >"$dfine/configs/dfine/custom/$(basename "$y")"
+done
 cd "$dfine"
-exec venv/bin/python train.py -c configs/dfine/custom/muvor_s.yml \
+exec venv/bin/python train.py -c configs/dfine/custom/$config.yml \
     -t "$weights" --use-amp --seed 0 "$@"

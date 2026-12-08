@@ -1,0 +1,34 @@
+# muvor_s at 960x960 input: 640 squashes a 1048-px-high screen to 0.61x,
+# and small text links were the baseline's misses (plan.md §13.3 phase 2).
+__include__: [
+  'muvor_s.yml',
+]
+
+output_dir: ./output/muvor_s960
+
+eval_spatial_size: [960, 960]
+
+train_dataloader:
+  total_batch_size: 2   # 4 fits 640 in 6 GB; 960 is 2.25x the pixels
+  dataset:
+    transforms:
+      ops:
+        - {type: RandomPhotometricDistort, p: 0.5}
+        - {type: RandomZoomOut, fill: 0}
+        - {type: RandomIoUCrop, p: 0.8}
+        - {type: SanitizeBoundingBoxes, min_size: 1}
+        - {type: RandomHorizontalFlip}
+        - {type: Resize, size: [960, 960], }
+        - {type: SanitizeBoundingBoxes, min_size: 1}
+        - {type: ConvertPILImage, dtype: 'float32', scale: True}
+        - {type: ConvertBoxes, fmt: 'cxcywh', normalize: True}
+  collate_fn:
+    base_size: 960
+
+val_dataloader:
+  total_batch_size: 2
+  dataset:
+    transforms:
+      ops:
+        - {type: Resize, size: [960, 960], }
+        - {type: ConvertPILImage, dtype: 'float32', scale: True}
