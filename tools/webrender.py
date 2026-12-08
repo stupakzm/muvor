@@ -180,7 +180,10 @@ def tdm_reserved(headers, tdmrep, path):
     """True if the page reserves text-and-data-mining rights (TDMRep, W3C CG)."""
     if str(headers.get("tdm-reservation", "")).strip() == "1":
         return True
-    for rule in tdmrep or []:
+    # A file that is not a list of rule objects is broken, and a broken
+    # tdmrep.json reserves nothing (see checks); the header still counts.
+    rules = tdmrep if isinstance(tdmrep, list) else []
+    for rule in (r for r in rules if isinstance(r, dict)):
         if fnmatch.fnmatch(path, rule.get("location", "")) and int(rule.get("tdm-reservation", 0)) == 1:
             return True
     return False

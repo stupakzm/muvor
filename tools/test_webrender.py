@@ -26,6 +26,11 @@ assert not w.tdm_reserved({"tdm-reservation": "0"}, [], "/")
 rep = [{"location": "/news/*", "tdm-reservation": 1}]
 assert w.tdm_reserved({}, rep, "/news/today")
 assert not w.tdm_reserved({}, rep, "/about")
+# A 200 that is not a rule list (alidns.com: an error object) reserves
+# nothing, like unparseable JSON; it once killed the overnight run.
+assert not w.tdm_reserved({}, {"status": 500, "body": {}}, "/")
+assert not w.tdm_reserved({}, ["/news/*", rep[0]], "/about")
+assert w.tdm_reserved({}, ["/news/*", rep[0]], "/news/x")
 
 # Three shots per URL, the first always the common desktop size, all valid.
 v = w.variants("https://example.com/")
