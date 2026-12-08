@@ -74,12 +74,21 @@ EXTRACT = r"""
     return h;
   };
   const holds = (e, n) => { for (; n; n = n.parentNode || n.host) if (n === e) return true; return false; };
+  // A link or button around other targets is ONE target (a card). Anything
+  // weaker that holds targets — a focusable banner, a clickable row — is a
+  // container: its targets are boxed and it is not.
+  const STRONG = 'a[href], button, summary, label[for], input, select, textarea, [role=button], [role=link]';
+  const holder = new Set(), underStrong = new Set();
+  for (const e of picked) {
+    for (let a = up(e); a; a = up(a)) {
+      if (!picked.has(a)) continue;
+      holder.add(a);
+      if (a.matches(STRONG)) underStrong.add(e);
+    }
+  }
   const out = [];
   for (const e of picked) {
-    // The outermost clickable wins: a link around a card is one target.
-    let a = up(e), inside = false;
-    while (a) { if (picked.has(a)) { inside = true; break; } a = up(a); }
-    if (inside) continue;
+    if (underStrong.has(e) || (holder.has(e) && !e.matches(STRONG))) continue;
     const s = getComputedStyle(e);
     if (s.visibility !== 'visible' || +s.opacity < 0.1) continue;
     const r = e.getBoundingClientRect();
@@ -108,6 +117,11 @@ BOT_WALL = (
 def bot_wall(text):
     t = text.lower()
     return any(s in t for s in BOT_WALL)
+
+
+def is_bot_wall(page):
+    """A bot wall in the page or in any frame on it (captcha pages use one)."""
+    return any(bot_wall(f.evaluate("() => document.body ? document.body.innerText.slice(0, 20000) : ''")) for f in page.frames)
 
 
 def extract(page):
@@ -226,7 +240,7 @@ def shoot(browser, url, viewport, dark, scroll):
         if scroll:
             page.mouse.wheel(0, viewport[1] * 0.8)
             page.wait_for_timeout(700)
-        if bot_wall(page.inner_text("body")[:20000]):
+        if is_bot_wall(page):
             return page.url, None, None
         return page.url, page.screenshot(), extract(page)
     finally:
@@ -297,6 +311,9 @@ FIXTURE = """<!doctype html><body style="margin:0;font:16px sans-serif">
 <button style="position:absolute;left:10px;top:2000px">below the fold</button>
 <p style="position:absolute;left:500px;top:10px">plain text</p>
 <div id=host style="position:absolute;left:500px;top:300px"></div>
+<div tabindex=0 style="position:absolute;left:10px;top:300px;width:300px;height:60px">
+  <button style="position:absolute;left:10px;top:10px;width:80px;height:30px">accept</button>
+  <button style="position:absolute;left:110px;top:10px;width:80px;height:30px">reject</button></div>
 <script>document.getElementById('host').attachShadow({mode:'open'})
   .innerHTML='<button style="width:90px;height:30px">in shadow</button>'</script>
 <iframe style="position:absolute;left:500px;top:400px;width:200px;height:100px;border:0"
@@ -318,8 +335,21 @@ def selftest():
     # link, button, the card as ONE target, the pointer div; not the hidden,
     # covered or off-screen buttons, nor plain text. The shadow-DOM and
     # iframe buttons are where consent dialogs and web components live.
-    want = [(10, 10), (10, 50), (10, 100), (300, 10), (500, 300), (510, 410)]
+    # A focusable banner gives way to the buttons inside it.
+    want = [(10, 10), (10, 50), (10, 100), (20, 310), (120, 310), (300, 10), (500, 300), (510, 410)]
     assert got == want, f"boxed {got}, want {want}"
+    # A bot wall drawn inside an iframe is still a bot wall.
+    with sync_playwright() as p:
+        browser = p.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
+        page = browser.new_page()
+        page.set_content("<p>Etsy</p><iframe srcdoc='<p>Access is temporarily restricted</p>'></iframe>")
+        page.wait_for_timeout(300)
+        walled = is_bot_wall(page)
+        page.set_content("<p>Etsy</p><iframe srcdoc='<p>Handmade gifts</p>'></iframe>")
+        page.wait_for_timeout(300)
+        clean = is_bot_wall(page)
+        browser.close()
+    assert walled and not clean, (walled, clean)
     print("webrender selftest: ok")
 
 
