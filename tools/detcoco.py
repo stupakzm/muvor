@@ -13,6 +13,10 @@ train measures memory. A web shot is named `<host>-<8 hex>-<size>[s]`
 (webrender), so its site is the host; any other name is an app, its own site.
 The site's hash picks its side, so adding screens never moves a site.
 
+OUT_DIR/val/ links each validation screen's `.png` and `.truth`, so
+detpredict.py and `detscore.py score` run on it as on any screen directory:
+MIN_CONF is chosen there, never on the held-out set (§13.3).
+
 Shots with fewer than `--min-boxes` boxes are dropped and counted: the Tranco
 run renders dead and infra domains as near-blank pages, which would train
 "nothing here" on pages that merely failed.
@@ -79,6 +83,19 @@ def convert(srcs, val_pct, min_boxes):
     return out, dropped
 
 
+def link_split(dirname, coco):
+    """A screen directory of symlinks to one split's `.png` and `.truth`."""
+    if os.path.isdir(dirname):
+        for f in os.listdir(dirname):
+            os.unlink(os.path.join(dirname, f))
+    os.makedirs(dirname, exist_ok=True)
+    for img in coco["images"]:
+        png = img["file_name"]
+        base = os.path.basename(png)[: -len(".png")]
+        for src, ext in ((png, ".png"), (png[: -len(".png")] + ".truth", ".truth")):
+            os.symlink(src, os.path.join(dirname, base + ext))
+
+
 def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
@@ -94,6 +111,7 @@ def main(argv):
         sites = len({i["site"] for i in coco["images"]})
         print(f"{split}: {len(coco['images'])} shots, {sites} sites, "
               f"{len(coco['annotations'])} boxes")
+    link_split(os.path.join(a.out, "val"), out["val"])
     print(f"dropped: {dropped} shots with < {a.min_boxes} boxes")
 
 

@@ -57,4 +57,14 @@ with tempfile.TemporaryDirectory() as d:
     assert out["train"]["annotations"][1]["bbox"] == [1, 1, 2, 3]
     assert {a["category_id"] for a in out["train"]["annotations"]} == {0}
 
+    # The val split as a screen directory, for detpredict and detscore:
+    # MIN_CONF is chosen there, never on held-out.
+    link = os.path.join(d, "out", "val")
+    detcoco.link_split(link, out["val"])
+    got = sorted(os.listdir(link))
+    want = sorted(f"{v}-00000000-1920{s}.{e}" for s in ("", "s") for e in ("png", "truth"))
+    assert got == want, got
+    assert os.path.samefile(os.path.join(link, want[0]), os.path.join(d, want[0]))
+    detcoco.link_split(link, out["val"])  # a rerun replaces, not fails
+
 print("detcoco: ok")
