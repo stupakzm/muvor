@@ -1,0 +1,60 @@
+# D-FINE-S, one class, fine-tuned from COCO-only weights (plan.md §13.3 phase 2).
+# tools/dettrain.sh copies this into the D-FINE checkout's configs/dfine/custom/,
+# so the includes are relative to that directory, not to this one, and
+# replaces COCO_DIR with detcoco.py's output directory.
+__include__: [
+  'dfine_hgnetv2_s_custom.yml',
+]
+
+output_dir: ./output/muvor_s
+
+num_classes: 1
+remap_mscoco_category: False
+
+# The 1920x1048 screens are squashed to 640x640; small icons are the risk
+# (plan: try 960 if they are missed).
+epochs: 36
+
+train_dataloader:
+  total_batch_size: 8   # RTX 3060 6 GB
+  num_workers: 4
+  dataset:
+    img_folder: /
+    ann_file: COCO_DIR/train.json
+    transforms:
+      policy:
+        epoch: 30
+  collate_fn:
+    stop_epoch: 30
+    base_size_repeat: 3
+    ema_restart_decay: 0.9999
+
+val_dataloader:
+  total_batch_size: 8
+  num_workers: 4
+  dataset:
+    img_folder: /
+    ann_file: COCO_DIR/val.json
+
+ema:
+  warmups: 200
+
+lr_warmup_scheduler:
+  warmup_duration: 100
+
+optimizer:
+  type: AdamW
+  params:
+    -
+      params: '^(?=.*backbone)(?!.*norm|bn).*$'
+      lr: 0.0001
+    -
+      params: '^(?=.*backbone)(?=.*norm|bn).*$'
+      lr: 0.0001
+      weight_decay: 0.
+    -
+      params: '^(?=.*(?:encoder|decoder))(?=.*(?:norm|bn|bias)).*$'
+      weight_decay: 0.
+  lr: 0.0002
+  betas: [0.9, 0.999]
+  weight_decay: 0.0001

@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Train the own detector (plan.md §13.3 phase 2): D-FINE-S, one class, from
+# COCO-only weights — never the Objects365 ones (§13.5).
+#
+#   bash tools/dettrain.sh [COCO_DIR] [extra train.py args...]
+#
+# COCO_DIR is detcoco.py's output (default ~/tmp/muvor-train/coco). D-FINE
+# lives outside the repo, like render/ and omni/: ~/.local/share/muvor/dfine,
+# with its own venv. Output: that checkout's output/muvor_s/.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+dfine=${DFINE:-$HOME/.local/share/muvor/dfine}
+coco=${1:-$HOME/tmp/muvor-train/coco}
+shift || true
+weights=$dfine/weights/dfine_s_coco.pth
+if [ ! -x "$dfine/venv/bin/python" ]; then
+    [ -d "$dfine" ] || git clone https://github.com/Peterande/D-FINE.git "$dfine"
+    python3 -m venv "$dfine/venv"
+    "$dfine/venv/bin/pip" install --index-url https://download.pytorch.org/whl/cu124 \
+        torch torchvision
+    # faster-coco-eval 1.8 builds its dataset on pycocotools' COCO, which has no
+    # getAnns: evaluation dies after the first epoch. matplotlib is imported
+    # by D-FINE's validator and missing from its requirements.
+    "$dfine/venv/bin/pip" install -r "$dfine/requirements.txt" \
+        "faster-coco-eval==1.6.7" matplotlib
+fi
+if [ ! -f "$weights" ]; then
+    mkdir -p "$dfine/weights"
+    curl -fL -o "$weights.part" \
+        https://github.com/Peterande/storage/releases/download/dfinev1.0/dfine_s_coco.pth
+    mv "$weights.part" "$weights"
+fi
+sed "s|COCO_DIR|$coco|" "$here/dfine/muvor_s.yml" >"$dfine/configs/dfine/custom/muvor_s.yml"
+cd "$dfine"
+exec venv/bin/python train.py -c configs/dfine/custom/muvor_s.yml \
+    -t "$weights" --use-amp --seed 0 "$@"

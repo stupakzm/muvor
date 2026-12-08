@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""detcoco: labelled screens -> COCO json for training the own detector (plan.md §13).
+
+    detcoco.py OUT_DIR SRC_DIR [SRC_DIR ...] [--val-pct 10] [--min-boxes 3]
+
+Each SRC_DIR holds `<name>.png` + `<name>.truth` (detscore's format). Writes
+OUT_DIR/train.json and OUT_DIR/val.json, one class (`target`, id 0), image
+paths absolute so no images are copied.
+
+**The split is by site, never by screen**: the three shots of one URL, or two
+URLs of one site, are near-duplicates, and a val split that shares them with
+train measures memory. A web shot is named `<host>-<8 hex>-<size>[s]`
+(webrender), so its site is the host; any other name is an app, its own site.
+The site's hash picks its side, so adding screens never moves a site.
+
+Shots with fewer than `--min-boxes` boxes are dropped and counted: the Tranco
+run renders dead and infra domains as near-blank pages, which would train
+"nothing here" on pages that merely failed.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import struct
+import sys
+
+from detscore import read_boxes
+
+WEB_NAME = re.compile(r"^(?P<host>.+)-[0-9a-f]{8}-\d+s?$")
+
+
+def site(name):
+    m = WEB_NAME.match(name)
+    host = m.group("host") if m else name
+    return host[4:] if host.startswith("www.") else host
+
+
+def is_val(s, pct):
+    return int(hashlib.sha1(s.encode()).hexdigest(), 16) % 100 < pct
+
+
+def png_size(path):
+    with open(path, "rb") as f:
+        head = f.read(24)
+    if head[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError(f"{path}: not a PNG")
+    return struct.unpack(">II", head[16:24])
+
+
+def convert(srcs, val_pct, min_boxes):
+    sets = {"train": [], "val": []}
+    dropped = 0
+    for src in srcs:
+        for fn in sorted(os.listdir(src)):
+            if not fn.endswith(".truth"):
+                continue
+            name = fn[: -len(".truth")]
+            png = os.path.abspath(os.path.join(src, name + ".png"))
+            boxes = read_boxes(os.path.join(src, fn), 4)
+            if len(boxes) < min_boxes:
+                dropped += 1
+                continue
+            s = site(name)
+            sets["val" if is_val(s, val_pct) else "train"].append((png, boxes, s))
+    out = {}
+    for split, shots in sets.items():
+        images, anns = [], []
+        for png, boxes, s in shots:
+            w, h = png_size(png)
+            iid = len(images)
+            images.append({"id": iid, "file_name": png, "width": w, "height": h, "site": s})
+            for x, y, bw, bh in boxes:
+                anns.append({"id": len(anns), "image_id": iid, "category_id": 0,
+                             "bbox": [x, y, bw, bh], "area": bw * bh, "iscrowd": 0})
+        out[split] = {"images": images, "annotations": anns,
+                      "categories": [{"id": 0, "name": "target"}]}
+    return out, dropped
+
+
+def main(argv):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out")
+    ap.add_argument("src", nargs="+")
+    ap.add_argument("--val-pct", type=int, default=10)
+    ap.add_argument("--min-boxes", type=int, default=3)
+    a = ap.parse_args(argv)
+    out, dropped = convert(a.src, a.val_pct, a.min_boxes)
+    os.makedirs(a.out, exist_ok=True)
+    for split, coco in out.items():
+        with open(os.path.join(a.out, split + ".json"), "w") as f:
+            json.dump(coco, f)
+        sites = len({i["site"] for i in coco["images"]})
+        print(f"{split}: {len(coco['images'])} shots, {sites} sites, "
+              f"{len(coco['annotations'])} boxes")
+    print(f"dropped: {dropped} shots with < {a.min_boxes} boxes")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
