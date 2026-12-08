@@ -16,7 +16,8 @@ remap_mscoco_category: False
 epochs: 36
 
 train_dataloader:
-  total_batch_size: 8   # RTX 3060 6 GB
+  # 8 ran out of the RTX 3060's 6 GB at epoch 8: multi-scale batches reach 800 px.
+  total_batch_size: 4
   num_workers: 4
   dataset:
     img_folder: /
