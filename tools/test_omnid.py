@@ -58,6 +58,21 @@ def main():
     assert reply == "error ValueError: cannot identify image file\n", repr(reply)
 
     assert run(lambda png: [], b"x") == ""
+
+    # The path appears only once the socket accepts: a client that connects
+    # the moment it exists — muvor, while owndetd restarts — must not be
+    # refused. A slow listen() makes the old bind-then-listen gap certain;
+    # it failed 1 run in 10 as it was.
+    class SlowListen(socket.socket):
+        def listen(self, *a):
+            threading.Event().wait(0.3)
+            return super().listen(*a)
+
+    real, omnid.socket.socket = omnid.socket.socket, SlowListen
+    try:
+        assert run(lambda png: [], b"x") == ""
+    finally:
+        omnid.socket.socket = real
     print("omnid protocol: ok")
 
 

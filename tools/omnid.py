@@ -64,15 +64,21 @@ def handle(conn, detect):
 
 
 def serve(path, detect, once=False):
-    if os.path.exists(path):
-        os.unlink(path)
+    # Bound under another name and renamed into place once listening: the
+    # path exists only when a connect to it will be accepted. Bound at the
+    # path, it existed before listen() and a client that came straight in
+    # was refused (tools/test_omnid.py, 1 run in 10).
+    tmp = f"{path}.{os.getpid()}"
+    if os.path.exists(tmp):
+        os.unlink(tmp)
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     old = os.umask(0o177)
     try:
-        srv.bind(path)
+        srv.bind(tmp)
     finally:
         os.umask(old)
     srv.listen(4)
+    os.replace(tmp, path)
     print(f"omnid: listening on {path}", flush=True)
     while True:
         conn, _ = srv.accept()
