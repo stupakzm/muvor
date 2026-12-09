@@ -1157,7 +1157,13 @@ pub fn revalidate(
     stride: usize,
     origin: (i32, i32),
 ) -> Verdict {
-    let Some(&found) = fresh.iter().find(|r| contains(**r, claim.click)) else {
+    // Boxes overlap (a container holds its children's centres), so judge
+    // the one most like the claim, not whichever the detector listed first.
+    let Some(&found) = fresh
+        .iter()
+        .filter(|r| contains(**r, claim.click))
+        .max_by(|a, b| iou(**a, claim.rect).total_cmp(&iou(**b, claim.rect)))
+    else {
         return Verdict::Gone;
     };
     if iou(found, claim.rect) < MIN_IOU {
@@ -1234,6 +1240,21 @@ mod revalidation {
         );
         assert!(iou(scrolled, r) < MIN_IOU);
         assert_eq!(revalidate(&c, &[scrolled], &buf, w, (0, 0)), Verdict::Moved);
+    }
+
+    #[test]
+    fn a_container_detected_first_does_not_hide_the_item() {
+        // A detector answers overlapping boxes, surest first: a tab strip
+        // that holds the tab's centre can come before the tab itself. The
+        // item is still exactly where the badge said, so this is not a move
+        // (measured 2026-12-09, webtest tab-billing under owndetd).
+        let (w, h) = (200usize, 200usize);
+        let r = Rect::new(20, 20, 60, 30);
+        let buf = patched(w, h, r, 240);
+        let c = claim_at(r, &buf, w);
+        let strip = Rect::new(0, 10, 200, 50);
+        assert!(contains(strip, c.click) && iou(strip, r) < MIN_IOU);
+        assert_eq!(revalidate(&c, &[strip, r], &buf, w, (0, 0)), Verdict::Ok);
     }
 
     #[test]
