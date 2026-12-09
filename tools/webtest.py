@@ -420,6 +420,12 @@ def first_click(page, seconds=10):
     no hint and no overlay, and neither muvor nor the browser spends CPU in
     it, so it is Gecko waiting on something and not muvor. Paid here, it
     cannot outlast the first task's 1.5 s window and land on the next task.
+
+    The stall is one per launch, but not always on the first click: with the
+    tree ready in 0.8 s it has landed on the click after (measured
+    2026-12-09: status 0.03 s, then b-save's click 2.5 s late, credited to
+    b-delete), and a prompt first click does not mean it has passed. So
+    settle() clicks until the page has answered promptly for STEADY seconds.
     """
     x, y, w, h = page.rects["status"]
     page.drain()
@@ -432,6 +438,26 @@ def first_click(page, seconds=10):
                 return time.monotonic() - start
         except queue.Empty:
             break
+    return None
+
+
+PROMPT = 0.5  # s: a click the page reports within this is not stalled
+STEADY = 3.0  # s of nothing but prompt clicks; the stall lasts ~2.5 s
+
+
+def settle(page, seconds=30):
+    """first_click until every click for STEADY seconds came back within
+    PROMPT; return the time spent, or None if the page never got there."""
+    start = steady = time.monotonic()
+    while (now := time.monotonic()) - start < seconds:
+        if now - steady >= STEADY:
+            return now - start
+        took = first_click(page)
+        if took is None:
+            return None
+        if took >= PROMPT:
+            steady = time.monotonic()
+        time.sleep(0.3)
     return None
 
 
@@ -522,11 +548,11 @@ def main(argv):
             print("webtest: the page's accessibility tree never reached muvor in 30 s")
             return 1
         print(f"webtest: tree ready after {took:.1f} s")
-        took = first_click(page)
+        took = settle(page)
         if took is None:
-            print("webtest: a plain `muvor click` on the page never arrived in 10 s")
+            print("webtest: plain `muvor click`s on the page never came back promptly in 30 s")
             return 1
-        print(f"webtest: first click reported after {took:.1f} s")
+        print(f"webtest: clicks answered promptly after {took:.1f} s")
         print(f"webtest: {len(chosen)} task(s), page {page.meta.get('w')}x{page.meta.get('h')} "
               f"dpr {page.meta.get('dpr')} — do not touch the desktop")
         for target, script, check in chosen:
