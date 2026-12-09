@@ -95,20 +95,19 @@ EXTRACT = r"""
     const s = getComputedStyle(e);
     if (s.visibility !== 'visible' || +s.opacity < 0.1) continue;
     // A link that wraps has one rect per line, and its bounding box's centre
-    // can be blank space beside a short last line: box the widest line whose
-    // centre takes the click, so the box's centre is a click that lands.
+    // can be blank space beside a short last line: box each line whose
+    // centre takes the click. Every line is clickable, and boxing only one
+    // taught the model that the others are not (plan.md §13, precision).
     const rects = e.getClientRects().length > 1 ? [...e.getClientRects()] : [e.getBoundingClientRect()];
-    let best = null;
+    const tag = e.tagName.toLowerCase() + (e.getAttribute('role') ? ':' + e.getAttribute('role') : '');
     for (const r of rects) {
       const x0 = Math.max(0, r.left), y0 = Math.max(0, r.top);
       const x1 = Math.min(W, r.right), y1 = Math.min(H, r.bottom);
       if (x1 - x0 < 4 || y1 - y0 < 4) continue;
       // Something drawn over its centre (a banner, a modal) takes the click.
       if (!holds(e, deepHit((x0 + x1) / 2, (y0 + y1) / 2))) continue;
-      if (!best || (x1 - x0) * (y1 - y0) > best[2] * best[3]) best = [x0, y0, x1 - x0, y1 - y0];
+      out.push([x0, y0, x1 - x0, y1 - y0, tag]);
     }
-    if (!best) continue;
-    out.push([...best, e.tagName.toLowerCase() + (e.getAttribute('role') ? ':' + e.getAttribute('role') : '')]);
   }
   return out;
 }
@@ -396,20 +395,21 @@ def selftest():
         frags = page.evaluate("[...document.getElementById('wrap').getClientRects()]"
                               ".map(r => [r.left, r.top, r.width, r.height])")
         browser.close()
-    # A link that wraps is boxed by its widest line, not its bounding box:
+    # A link that wraps is boxed line by line, never by its bounding box:
     # that box's centre is blank space, which both hid the link from the
     # occlusion test (GOV.UK lost every two-line link) and misses a click.
+    # Every line is a click that lands, so every line is a target.
     assert len(frags) == 2, frags
-    widest = [round(v) for v in max(frags, key=lambda r: r[2] * r[3])]
-    wrapped = [[round(v) for v in b[:4]] for b in boxes if b[1] > 140 and b[1] < 250]
-    assert wrapped == [widest], f"wrapped link boxed {wrapped}, want {widest}"
+    lines = sorted([round(v) for v in f] for f in frags)
+    wrapped = sorted([round(v) for v in b[:4]] for b in boxes if b[1] > 140 and b[1] < 250)
+    assert wrapped == lines, f"wrapped link boxed {wrapped}, want each line {lines}"
     got = sorted((round(x), round(y)) for x, y, _w, _h, _t in boxes)
     # link, button, the card as ONE target, the pointer div; not the hidden,
     # covered or off-screen buttons, nor plain text. The shadow-DOM and
     # iframe buttons are where consent dialogs and web components live.
     # A focusable banner gives way to the buttons inside it.
     want = [(10, 10), (10, 50), (10, 100), (20, 310), (120, 310), (300, 10), (500, 300), (510, 410)]
-    want = sorted(want + [tuple(widest[:2])])
+    want = sorted(want + [tuple(line[:2]) for line in lines])
     assert got == want, f"boxed {got}, want {want}"
     # A bot wall drawn inside an iframe is still a bot wall.
     with sync_playwright() as p:
