@@ -1169,7 +1169,13 @@ pub fn revalidate(
     if iou(found, claim.rect) < MIN_IOU {
         return Verdict::Moved;
     }
-    if Fingerprint::of(luma, stride, found, origin).distance(&claim.print) > MAX_DRIFT {
+    // Compared at the fresh box (the item moved a little, and its pixels
+    // with it) and at the claimed one (the detector redrew the same still
+    // item 1 px off — on text that moves every sample across a glyph
+    // edge). Either matching is the same item; a slot that now holds
+    // something else matches at neither, since both boxes cover it.
+    let drift = |r| Fingerprint::of(luma, stride, r, origin).distance(&claim.print);
+    if drift(found).min(drift(claim.rect)) > MAX_DRIFT {
         return Verdict::Changed;
     }
     Verdict::Ok
@@ -1240,6 +1246,29 @@ mod revalidation {
         );
         assert!(iou(scrolled, r) < MIN_IOU);
         assert_eq!(revalidate(&c, &[scrolled], &buf, w, (0, 0)), Verdict::Moved);
+    }
+
+    #[test]
+    fn a_text_line_redetected_a_pixel_off_is_still_the_same_item() {
+        // A detector does not answer the same box twice: a still line of
+        // text came back 1 px taller and wider. Its glyph edges are
+        // high-contrast, so sampling the *fresh* box shifts every sample
+        // across them and reads as a different item (measured 2026-12-09,
+        // webtest tri-para/list-scroll/ctx-native refused under owndetd).
+        let (w, h) = (400usize, 60usize);
+        let mut buf = flat(250, w, h);
+        for y in 20..43 {
+            for x in 20..359 {
+                if (x / 2 + y / 3) % 3 == 0 {
+                    buf[y * w + x] = 20; // glyph-like strokes
+                }
+            }
+        }
+        let r = Rect::new(20, 20, 339, 23);
+        let c = claim_at(r, &buf, w);
+        let jitter = Rect::new(19, 20, 341, 24);
+        assert!(iou(jitter, r) > MIN_IOU);
+        assert_eq!(revalidate(&c, &[jitter], &buf, w, (0, 0)), Verdict::Ok);
     }
 
     #[test]
