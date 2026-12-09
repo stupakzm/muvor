@@ -5,10 +5,13 @@
 #   bash tools/omni-install.sh          install/refresh and start; trial ON
 #   bash tools/omni-install.sh --off    trial OFF (the tree is back); unit stays
 #   bash tools/omni-install.sh --remove stop and remove the unit; trial OFF
-#   bash tools/omni-install.sh --own CHECKPOINT
+#   bash tools/omni-install.sh --own CHECKPOINT [CONFIG]
 #                                       the same unit and socket, served by
 #                                       muvor's own model (tools/owndetd.py)
-#                                       instead of OmniParser; trial ON
+#                                       instead of OmniParser; trial ON.
+#                                       CONFIG is the D-FINE config it was
+#                                       trained with (default muvor_s.yml);
+#                                       the input size comes from it
 #
 # --own copies the checkpoint into ~/.local/share/muvor/owndet, so a retrain
 # never changes the detector muvor is running until this is run again.
@@ -27,7 +30,8 @@ MARKER=$HOME/.local/state/muvor/detector-only
 OWN=
 case "${1:-}" in
 --own)
-    OWN=${2:?usage: $0 --own CHECKPOINT}
+    OWN=${2:?usage: $0 --own CHECKPOINT [CONFIG]}
+    OWN_CONFIG=${3:-$HOME/.local/share/muvor/dfine/configs/dfine/custom/muvor_s.yml}
     ;;
 --off)
     rm -f "$MARKER"
@@ -44,7 +48,7 @@ case "${1:-}" in
     ;;
 "") ;;
 *)
-    echo "usage: $0 [--off|--remove|--own CHECKPOINT]" >&2
+    echo "usage: $0 [--off|--remove|--own CHECKPOINT [CONFIG]]" >&2
     exit 2
     ;;
 esac
@@ -62,7 +66,7 @@ if [ -n "$OWN" ]; then
         "$REPO/tools/omnid.py" "$REPO/tools/detscore.py" "$OWN_DIR/"
     install -m 0644 "$OWN" "$OWN_DIR/model.pth"
     DESC="muvor owndetd (muvor's own D-FINE-S detector for the detector-only trial)"
-    EXEC="$DFINE/venv/bin/python -B $OWN_DIR/owndetd.py $OWN_DIR/model.pth"
+    EXEC="$DFINE/venv/bin/python -B $OWN_DIR/owndetd.py $OWN_DIR/model.pth --config $OWN_CONFIG"
 else
 mkdir -p "$HOME_DIR/icon_detect"
 if [ ! -x "$VENV/bin/python" ]; then

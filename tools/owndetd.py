@@ -2,7 +2,7 @@
 """owndetd: muvor's own detector behind omnid's socket (plan.md §13.3 phase 3.1).
 
     ~/.local/share/muvor/dfine/venv/bin/python tools/owndetd.py CHECKPOINT \\
-        [--config C] [--size 640] [--socket PATH]
+        [--config C] [--socket PATH]
 
 The same protocol and socket as omnid.py, so src/omni.rs is untouched and the
 two are swapped by which one runs: never both, they bind the same path. The
@@ -24,15 +24,15 @@ import detpredict  # noqa: E402
 import omnid  # noqa: E402
 
 
-def detector(config, checkpoint, size):
+def detector(config, checkpoint):
     sys.path.insert(0, detpredict.DFINE)
     import torch
     import torchvision.transforms as T
     from PIL import Image
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    model, post = detpredict.load(config, checkpoint, device)
-    tf = T.Compose([T.Resize((size, size)), T.ToTensor()])
+    model, post, size = detpredict.load(config, checkpoint, device)
+    tf = T.Compose([T.Resize(size), T.ToTensor()])
 
     @torch.no_grad()
     def detect(png):
@@ -46,7 +46,7 @@ def detector(config, checkpoint, size):
     blank = io.BytesIO()
     Image.new("RGB", (64, 64)).save(blank, "PNG")
     detect(blank.getvalue())
-    print(f"owndetd: {checkpoint} on {device} at {size}", flush=True)
+    print(f"owndetd: {checkpoint} on {device} at {size[1]}x{size[0]}", flush=True)
     return detect
 
 
@@ -54,10 +54,9 @@ def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("checkpoint")
     ap.add_argument("--config", default=os.path.join(detpredict.DFINE, "configs/dfine/custom/muvor_s.yml"))
-    ap.add_argument("--size", type=int, default=640)
     ap.add_argument("--socket", default=None, help="default: omnid's, $XDG_RUNTIME_DIR/muvor-omni.sock")
     a = ap.parse_args(argv)
-    omnid.serve(a.socket or omnid.sock_path(), detector(a.config, a.checkpoint, a.size))
+    omnid.serve(a.socket or omnid.sock_path(), detector(a.config, a.checkpoint))
 
 
 if __name__ == "__main__":

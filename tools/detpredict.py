@@ -50,7 +50,15 @@ def to_boxes(xyxy, scores):
     return dedupe(out)
 
 
+def input_size(yaml_cfg):
+    """The (h, w) the model was trained at: a checkpoint fed any other size
+    fails on its position embedding, so the size belongs to the config."""
+    h, w = yaml_cfg["eval_spatial_size"]
+    return h, w
+
+
 def load(config, checkpoint, device):
+    """The deployed model, its postprocessor, and the input size it needs."""
     import torch
     from src.core import YAMLConfig
 
@@ -60,7 +68,7 @@ def load(config, checkpoint, device):
     cfg.model.load_state_dict(state["ema"]["module"] if "ema" in state else state["model"])
     model = cfg.model.deploy().to(device)
     post = cfg.postprocessor.deploy().to(device)
-    return model, post
+    return model, post, input_size(cfg.yaml_cfg)
 
 
 def main(argv):
@@ -69,7 +77,6 @@ def main(argv):
     ap.add_argument("img_dir")
     ap.add_argument("pred_dir")
     ap.add_argument("--config", default=os.path.join(DFINE, "configs/dfine/custom/muvor_s.yml"))
-    ap.add_argument("--size", type=int, default=640)
     a = ap.parse_args(argv)
     sys.path.insert(0, DFINE)
     import torch
@@ -77,8 +84,8 @@ def main(argv):
     from PIL import Image
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    model, post = load(a.config, a.checkpoint, device)
-    tf = T.Compose([T.Resize((a.size, a.size)), T.ToTensor()])
+    model, post, size = load(a.config, a.checkpoint, device)
+    tf = T.Compose([T.Resize(size), T.ToTensor()])
     os.makedirs(a.pred_dir, exist_ok=True)
     names = sorted(f[:-4] for f in os.listdir(a.img_dir) if f.endswith(".png"))
     # Model time is §13.2's acceptance number (<= 30 ms): resize to tensor on

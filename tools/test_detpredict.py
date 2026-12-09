@@ -5,7 +5,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from detpredict import dedupe, to_boxes  # noqa: E402
+from detpredict import dedupe, input_size, to_boxes  # noqa: E402
 
 BUTTON = (100, 100, 40, 20, 0.9)
 
@@ -26,5 +26,9 @@ assert dedupe([BUTTON, right]) == [BUTTON, right]
 got = to_boxes([[100.4, 100.6, 140.4, 120.6], [101, 101, 141, 121], [0, 0, 5, 5]],
                [0.9, 0.6, 0.005])
 assert got == [(100, 101, 40, 20, 0.9)], got
+
+# The input size is the config's, so a 960 checkpoint is never fed 640.
+assert input_size({"eval_spatial_size": [960, 960]}) == (960, 960)
+assert input_size({"eval_spatial_size": [640, 800]}) == (640, 800)
 
 print("detpredict: ok")
