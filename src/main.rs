@@ -3477,6 +3477,7 @@ fn hint(
     let again = click_again(
         window_ms,
         left,
+        t_click,
         |t| Ok(keys.next(t)?),
         || Ok(client.click_at(dx, dy, Button::Left)?),
     );
@@ -3498,6 +3499,12 @@ fn hint(
     );
     Ok(())
 }
+
+/// The least time between two clicks at the same spot. A press queued
+/// while a camera target was validated arrives at once, and two clicks
+/// injected back to back reach LibreWolf as one (measured 2026-12-09 with
+/// `muvor click` pairs: 0, 10, 20 ms apart one click; 40 ms a dblclick).
+const REPEAT_GAP: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// GNOME's own default for the setting below.
 const DOUBLE_CLICK_DEFAULT: std::time::Duration = std::time::Duration::from_millis(400);
@@ -3524,17 +3531,20 @@ fn double_click_time() -> Result<std::time::Duration, String> {
 /// The tapped label's last key, pressed again within `window` of the
 /// previous press, is another click at the same spot: `f-a-a` is a double
 /// click and `f-a-a-a` a triple. `first` is what is left of the window
-/// that started at the label's own click. Returns the extra clicks.
+/// that started at the label's own click, at `clicked`. Each click is paced
+/// REPEAT_GAP after the one before. Returns the extra clicks.
 ///
 /// Only `KeyDown` counts — the extension grabbed that one key alone, so
 /// any `KeyDown` is it. Escape (`Cancelled`) or silence ends it.
 fn click_again(
     window: std::time::Duration,
     first: std::time::Duration,
+    clicked: std::time::Instant,
     mut next: impl FnMut(std::time::Duration) -> Result<shell::Outcome, Box<dyn std::error::Error>>,
     mut click: impl FnMut() -> Result<(), Box<dyn std::error::Error>>,
 ) -> Result<u32, Box<dyn std::error::Error>> {
     let mut deadline = std::time::Instant::now() + first;
+    let mut last = clicked;
     let mut clicks = 0;
     loop {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
@@ -3544,7 +3554,11 @@ fn click_again(
         match next(left)? {
             shell::Outcome::KeyDown(_) => {
                 deadline = std::time::Instant::now() + window;
+                std::thread::sleep(
+                    (last + REPEAT_GAP).saturating_duration_since(std::time::Instant::now()),
+                );
                 click()?;
+                last = std::time::Instant::now();
                 clicks += 1;
             }
             shell::Outcome::TimedOut | shell::Outcome::Cancelled => return Ok(clicks),
@@ -4614,6 +4628,7 @@ mod tests {
         let n = click_again(
             std::time::Duration::from_millis(window_ms),
             std::time::Duration::from_millis(first_ms),
+            std::time::Instant::now(),
             |t| {
                 asked.push(t);
                 Ok(script.next().unwrap_or(shell::Outcome::TimedOut))
@@ -4648,6 +4663,33 @@ mod tests {
         assert!(ms(&asked[0]) <= 150, "first wait {:?}", asked[0]);
         assert!(ms(&asked[1]) > 300, "second wait {:?}", asked[1]);
         assert!(ms(&asked[2]) > 300, "third wait {:?}", asked[2]);
+    }
+
+    /// Presses queued while a camera target was validated arrive together,
+    /// and two clicks injected back to back reach LibreWolf as ONE (measured
+    /// 2026-12-09: 0-20 ms apart one click, 40 ms a dblclick). Each click is
+    /// paced REPEAT_GAP after the one before, the label's own included.
+    #[test]
+    fn queued_presses_are_paced_apart() {
+        let down = || shell::Outcome::KeyDown("a".into());
+        let mut script = vec![down(), down()].into_iter();
+        let start = std::time::Instant::now();
+        let mut at = vec![start];
+        let n = click_again(
+            std::time::Duration::from_millis(400),
+            std::time::Duration::from_millis(400),
+            start,
+            |_| Ok(script.next().unwrap_or(shell::Outcome::TimedOut)),
+            || {
+                at.push(std::time::Instant::now());
+                Ok(())
+            },
+        )
+        .expect("no failure scripted");
+        assert_eq!(n, 2);
+        for w in at.windows(2) {
+            assert!(w[1] - w[0] >= REPEAT_GAP, "clicks {:?} apart", w[1] - w[0]);
+        }
     }
 
     /// No time left means no wait at all: a slow first click must not open
