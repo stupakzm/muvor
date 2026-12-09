@@ -657,6 +657,16 @@ impl Shell {
         self.call("FreeMode", &()).map(drop)
     }
 
+    /// The tap's click is out (v16): the extension gives the keyboard back
+    /// and replays what was typed since the label, into whatever the click
+    /// focused. An older extension never held it, so there is nothing to say.
+    pub fn clicked(&self) -> Result<(), Error> {
+        if !self.version_at_least(16) {
+            return Ok(());
+        }
+        self.call("Clicked", &()).map(drop)
+    }
+
     /// Ask for the dot beside the pointer, until the keys are given back
     /// (v13). Free mode asks for it, so the screen says the keyboard is
     /// driving the pointer. An older extension has no marker and free mode

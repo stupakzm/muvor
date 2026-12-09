@@ -3331,6 +3331,9 @@ fn hint(
                 }
             }
             if !v.verdict.is_ok() {
+                // Nothing was clicked: give back the keyboard a tap left
+                // buffering (v16) and the repeat key it left grabbed.
+                session.shell.hide()?;
                 say!(out);
                 say!(out, "REFUSED — nothing was clicked.");
                 say!(
@@ -3459,7 +3462,10 @@ fn hint(
         );
     }
     let t_click = std::time::Instant::now();
-    session.client.click_at(dx, dy, Button::Left)?;
+    let clicked = session.client.click_at(dx, dy, Button::Left);
+    // Before `?`: a failed click must still hand the keyboard back.
+    session.shell.clicked()?;
+    clicked?;
     say!(
         out,
         "injected         {:>6.2} ms  BATCH move+press+release, one token",

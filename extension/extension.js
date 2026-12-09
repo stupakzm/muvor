@@ -48,6 +48,14 @@ const HOLD_MS = 180;
  * does, because a stray accelerator eats that letter in every application. */
 const AGAIN_FUSE_MS = 2000;
 
+/* v16: between a tap and its click the keyboard stays here, and what is
+ * typed in that gap is replayed once muvor says `Clicked` — so a key typed
+ * straight after a label goes to the field the click focused, not to what
+ * had focus before. On a camera target that gap is ~135 ms of validation
+ * (§4.5b; measured 2026-12-09, webtest in-type). This bounds it if muvor
+ * never says. */
+const BUFFER_FUSE_MS = 1000;
+
 /* v13: free mode's dot sits right of the arrow's tip, clear of the arrow
  * and of whatever the tip is pointing at. 16 ms keeps it on the pointer at
  * 60 Hz and costs nothing while it is up, which is only while keys are. */
@@ -232,6 +240,7 @@ const IFACE = `
       <arg type="d" direction="out" name="scale"/>
     </method>
     <method name="GrabKeys"/>
+    <method name="Clicked"/>
     <method name="Marker"/>
     <method name="Unmarker"/>
     <method name="Probe">
@@ -297,6 +306,9 @@ export default class MuvorExtension extends Extension {
         this._grab = null;          /* free mode's modal (§4.5c) */
         this._held = null;          /* the hint's accelerators (§5.1e) */
         this._again = null;         /* v12: the tapped key, grabbed alone */
+        this._buffer = null;        /* v16: presses typed before the click */
+        this._bufferFuse = 0;
+        this._vkbd = null;          /* v16: replays `_buffer` */
         this._marker = null;        /* v13: the dot beside the pointer */
         this._accelId = null;
         this._btnId = null;
@@ -343,6 +355,7 @@ export default class MuvorExtension extends Extension {
 
     disable() {
         this._teardown();
+        this._vkbd = null;
         /* Belt and braces. `_teardown` already restores it; a keyboard that
          * types into nothing is the one failure here that a user cannot
          * recover from without a mouse, so it is given back twice. */
@@ -770,6 +783,15 @@ export default class MuvorExtension extends Extension {
          * as the only other thing it can be — that key's `KeyUp` was lost
          * (§12.16). */
         const repeat = down && (event.get_flags() & REPEAT_FLAG) !== 0;
+
+        /* v16: a tap's click is not out yet. Presses only: each is replayed
+         * as a whole tap, and its real release reaches the application on
+         * its own (see `_replay`). */
+        if (this._buffer) {
+            if (down && !repeat)
+                this._buffer.push(symbol);
+            return Clutter.EVENT_STOP;
+        }
 
         if (down) {
             if (!repeat)
@@ -1271,7 +1293,17 @@ export default class MuvorExtension extends Extension {
             this._enterKeyGrab();
             this._emitTypedHold(pending.label);
         } else {
-            this._teardown();
+            /* v16: keep the keyboard until the click is out, buffering what
+             * is typed meanwhile (`Clicked`, `_teardown` replay it). The
+             * repeat key is an accelerator, so mutter hands it over first
+             * and it never reaches the buffer. */
+            this._enterKeyGrab();
+            this._buffer = [];
+            this._bufferFuse = GLib.timeout_add(GLib.PRIORITY_DEFAULT, BUFFER_FUSE_MS, () => {
+                this._bufferFuse = 0;
+                this.Clicked();
+                return GLib.SOURCE_REMOVE;
+            });
             this._takeAgain(pending.label.slice(-1));
             this._emitTyped(pending.label);
         }
@@ -1334,6 +1366,12 @@ export default class MuvorExtension extends Extension {
     }
 
     _teardown() {
+        const buffered = this._buffer;
+        this._buffer = null;
+        if (this._bufferFuse) {
+            GLib.source_remove(this._bufferFuse);
+            this._bufferFuse = 0;
+        }
         if (this._pending) {
             if (this._pending.timer)
                 GLib.source_remove(this._pending.timer);
@@ -1397,6 +1435,37 @@ export default class MuvorExtension extends Extension {
         this._actors = [];
         this._targets = [];
         this._typed = '';
+        /* Last: the key focus is back with the application by now, or the
+         * replay would come straight back here. */
+        if (buffered?.length)
+            this._replay(buffered);
+    }
+
+    /** Type `keyvals` into whatever has the focus, each as a press and its
+     *  release. **Never a press alone:** the virtual device would hold that
+     *  key down for good, since the real release comes from the physical
+     *  keyboard and not from it. The cost is one stray release in the
+     *  application for a key still held at the replay, which is harmless. */
+    _replay(keyvals) {
+        this._vkbd ??= Clutter.get_default_backend().get_default_seat()
+            .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+        let t = GLib.get_monotonic_time();
+        for (const keyval of keyvals) {
+            this._vkbd.notify_keyval(t++, keyval, Clutter.KeyState.PRESSED);
+            this._vkbd.notify_keyval(t++, keyval, Clutter.KeyState.RELEASED);
+        }
+    }
+
+    /** muvor's click is out (v16): give the keyboard back and replay what was
+     *  typed while it was on its way. The repeat key stays grabbed — its
+     *  window is muvor's to end, with `Hide`. */
+    Clicked() {
+        if (!this._buffer)
+            return;
+        const again = this._again;
+        this._again = null;
+        this._teardown();
+        this._again = again;
     }
 
     _emitTyped(label) {
