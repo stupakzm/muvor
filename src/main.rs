@@ -3380,11 +3380,16 @@ fn hint(
 
             // --- §4.5b: the same rule, through the camera ----------------
             //
-            // The overlay must come down first. `Capture()` photographs the
-            // stage as composited, badges included (§5.1c) — the trick that
-            // verified the cyan dot works against us here, and a frame with
-            // muvor's own overlay in it would fingerprint as changed.
-            session.shell.hide().ok();
+            // `Capture()` photographs the stage as composited, badges
+            // included (§5.1c), and a frame with them in it would
+            // fingerprint as changed — but the badges are already gone: the
+            // extension tears them down before it reports `Typed`, and
+            // destroys them on the way into the key grab before
+            // `TypedHold`. **No `hide()` here.** It used to be, and `Hide`
+            // is `_teardown`: it dropped the repeat key a tap leaves grabbed
+            // and the key focus a hold hands over, so a key pressed in the
+            // ~135 ms below went to the application (measured 2026-12-09,
+            // webtest dbl-tap/tri-tap/tri-para/list-scroll under owndetd).
             let t = std::time::Instant::now();
             let pane = &panes[cv_pane[i]];
             let verdict =
@@ -3396,6 +3401,9 @@ fn hint(
                 verdict.why()
             );
             if !verdict.is_ok() {
+                // Nothing was clicked, so nothing may stay grabbed: not the
+                // repeat key a tap left, not the key focus a hold handed over.
+                session.shell.hide()?;
                 say!(out);
                 say!(out, "REFUSED — nothing was clicked.");
                 say!(
@@ -3403,26 +3411,6 @@ fn hint(
                     "A refused click is annoying; a wrong click is unrecoverable (§4.5b)."
                 );
                 return Ok(());
-            }
-            // **The capture cost us the keyboard, and this takes it back.**
-            //
-            // `hide()` above put the overlay down so the frame would not
-            // fingerprint muvor's own badges (§5.1c) — and `Hide` is
-            // `_teardown`, which gives the key focus back *unconditionally*,
-            // because a keyboard typing into a dead actor is the one failure
-            // v8 must never leave behind. On a hold that unconditional
-            // release throws away the focus the overlay just handed over,
-            // and `movement_mode` then listens to a stream nothing can ever
-            // feed: every `hjkl` goes to the application instead. The tree
-            // branch above never hides, so it never had the fault — which is
-            // why this only ever showed up after Tab.
-            //
-            // `GrabKeys` is `_enterKeyGrab` cold, which is the case it was
-            // written for, so this costs no logout. It goes *after* the
-            // refusal check on purpose: a refused hold must not leave the
-            // keyboard taken.
-            if held {
-                session.shell.grab_keys()?;
             }
             let (sx, sy) = claim.click;
             say!(out, "click            {sx},{sy} screen");
