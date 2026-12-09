@@ -1,0 +1,21 @@
+# muvor_s960 trained to 72 epochs: its best val AP came at its last epoch
+# (35 of 36), so it stopped while still improving (plan.md §13, precision).
+# Meant to resume from muvor_s960's last.pth (`-r`): the learning rate is
+# flat (milestone 500 is never reached), so 36 more epochs continue the same
+# schedule; augmentation runs again to epoch 64 and the last 8 are clean,
+# the same 8/9 ratio as muvor_s's 30/36.
+__include__: [
+  'muvor_s960.yml',
+]
+
+output_dir: ./output/muvor_s960_72
+
+epochs: 72
+
+train_dataloader:
+  dataset:
+    transforms:
+      policy:
+        epoch: 64
+  collate_fn:
+    stop_epoch: 64

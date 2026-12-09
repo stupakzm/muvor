@@ -4,11 +4,10 @@
 A labelled set is a directory of screens, each `<name>.png` with a
 `<name>.truth` beside it: one `x y w h` line per element a user could want to
 click, in image pixels. A detector's answer for that screen is
-`<name>.boxes` in a predictions directory, in omnid's reply format:
-`x y w h conf` per line.
+`<name>.boxes` in a predictions directory (detpredict.py, detexport.py
+--check or `muvor owndet` write them): `x y w h conf` per line.
 
     detscore.py score  TRUTH_DIR PRED_DIR [--min-conf C]
-    detscore.py omnid  TRUTH_DIR PRED_DIR     # ask the running omnid, write .boxes
 
 **A target is found when a click on the predicted box lands on it**: the box
 holds the target's centre, and the target holds the box's centre (muvor clicks
@@ -18,8 +17,6 @@ giant box cannot count as finding everything under it.
 """
 
 import os
-import socket
-import struct
 import sys
 
 
@@ -101,30 +98,6 @@ def cmd_score(truth_dir, pred_dir, min_conf):
     print(f"{'ALL':<32} {T:5} {K:5} {M:5}  {ratio(M, T)}  {ratio(M, K)}  {ratio(I, M)}")
 
 
-def ask_omnid(path, png):
-    c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    c.connect(path)
-    c.sendall(struct.pack(">I", len(png)) + png)
-    head = c.recv(4, socket.MSG_WAITALL)
-    (n,) = struct.unpack(">I", head)
-    reply = c.recv(n, socket.MSG_WAITALL).decode() if n else ""
-    c.close()
-    if reply.startswith("error "):
-        raise RuntimeError(f"omnid: {reply.strip()}")
-    return reply
-
-
-def cmd_omnid(truth_dir, pred_dir):
-    path = os.path.join(os.environ["XDG_RUNTIME_DIR"], "muvor-omni.sock")
-    os.makedirs(pred_dir, exist_ok=True)
-    for name in screens(truth_dir):
-        with open(os.path.join(truth_dir, name + ".png"), "rb") as f:
-            reply = ask_omnid(path, f.read())
-        with open(os.path.join(pred_dir, name + ".boxes"), "w") as f:
-            f.write(reply)
-        print(f"{name}: {reply.count(chr(10))} boxes")
-
-
 def main(argv):
     args = argv[1:]
     min_conf = 0.0
@@ -134,8 +107,6 @@ def main(argv):
         del args[i : i + 2]
     if len(args) == 3 and args[0] == "score":
         cmd_score(args[1], args[2], min_conf)
-    elif len(args) == 3 and args[0] == "omnid":
-        cmd_omnid(args[1], args[2])
     else:
         raise SystemExit(__doc__)
 

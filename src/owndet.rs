@@ -2,7 +2,7 @@
 //!
 //! The ONNX graph `tools/detexport.py` writes: D-FINE-S and its
 //! postprocessor, batch 1. ONNX Runtime is loaded at run time from
-//! [`dir`]`/ort` (`tools/omni-install.sh --own` puts it there), with the CUDA
+//! [`dir`]`/ort` (`tools/owndet-install.sh` puts it there), with the CUDA
 //! provider or not at all — on the CPU one screen costs ~900 ms, and a hint
 //! that slow is a broken hint, not a slower one.
 //!

@@ -21,7 +21,7 @@ assert dedupe([BUTTON, card]) == [BUTTON, card]
 right = (150, 100, 40, 20, 0.8)
 assert dedupe([BUTTON, right]) == [BUTTON, right]
 
-# The model's corners become muvor's x y w h, rounded to pixels as omnid
+# The model's corners become muvor's x y w h, rounded to pixels as muvor's owndet.rs
 # sends them; under FLOOR goes, and copies go.
 got = to_boxes([[100.4, 100.6, 140.4, 120.6], [101, 101, 141, 121], [0, 0, 5, 5]],
                [0.9, 0.6, 0.005])
