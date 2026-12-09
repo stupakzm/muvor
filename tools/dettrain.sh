@@ -4,6 +4,9 @@
 #
 #   [CONFIG=muvor_s960] bash tools/dettrain.sh [COCO_DIR] [extra train.py args...]
 #
+# `-r CHECKPOINT` among the extra args resumes a run instead of starting from
+# the COCO weights: D-FINE refuses -t and -r together.
+#
 # COCO_DIR is detcoco.py's output (default ~/tmp/muvor-train/coco). D-FINE
 # lives outside the repo, like render/ and omni/: ~/.local/share/muvor/dfine,
 # with its own venv. Output: that checkout's output/muvor_s/.
@@ -34,6 +37,8 @@ config=${CONFIG:-muvor_s}
 for y in "$here"/dfine/*.yml; do
     sed "s|COCO_DIR|$coco|" "$y" >"$dfine/configs/dfine/custom/$(basename "$y")"
 done
+start=(-t "$weights")
+for a in "$@"; do [ "$a" = -r ] && start=(); done
 cd "$dfine"
 exec venv/bin/python train.py -c configs/dfine/custom/$config.yml \
-    -t "$weights" --use-amp --seed 0 "$@"
+    "${start[@]}" --use-amp --seed 0 "$@"
