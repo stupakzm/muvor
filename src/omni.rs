@@ -1,14 +1,12 @@
-//! The trained detector, through `tools/omnid.py` — the `detector-only` trial.
+//! The trained detector — the `detector-only` trial.
 //!
-//! A stopgap: OmniParser v2's icon detector is AGPL and runs in Python, so it
-//! is reached over a local socket and never linked or shipped. muvor's own
-//! licence-free model replaces it in-process (plan.md, 2026-12-07).
-
-use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
-use std::time::Duration;
+//! muvor's own model, in-process through [`owndet`] (plan.md §13.3 phase
+//! 3.2). Until 2026-12-09 this was a socket to a Python helper, first
+//! OmniParser's (AGPL, never linked) and then muvor's own.
 
 use muvor_core::Rect;
+
+use crate::{frame, owndet};
 
 /// The weakest box offered as a target. **Provisional**: chosen by eye on
 /// the three screenshots of 2026-12-07 (most junk sat below it, most real
@@ -35,60 +33,41 @@ pub fn enabled_at(dir: &std::path::Path) -> bool {
     dir.join(MARKER).exists()
 }
 
-/// Ask omnid for every box in `png`, a frame whose top-left is at `origin`
-/// on screen and which holds `scale` image pixels per logical pixel.
-pub fn ask(png: &[u8], origin: (i32, i32), scale: f64) -> Result<Vec<Found>, String> {
-    let path = std::path::Path::new(
-        &std::env::var_os("XDG_RUNTIME_DIR").ok_or("omni: XDG_RUNTIME_DIR is not set")?,
-    )
-    .join("muvor-omni.sock");
-    let mut s = UnixStream::connect(&path).map_err(|e| {
-        format!(
-            "omni: cannot reach {} ({e}) — is muvor-omni.service running? \
-             `systemctl --user status muvor-omni`",
-            path.display()
-        )
-    })?;
-    // A cold GPU answers in seconds; a hung helper must not hang the hint.
-    s.set_read_timeout(Some(Duration::from_secs(5)))
-        .map_err(|e| format!("omni: {e}"))?;
-    let len = u32::try_from(png.len()).map_err(|_| "omni: frame too large")?;
-    s.write_all(&len.to_be_bytes())
-        .and_then(|()| s.write_all(png))
-        .map_err(|e| format!("omni: send: {e}"))?;
-    let mut n = [0u8; 4];
-    s.read_exact(&mut n)
-        .map_err(|e| format!("omni: reply: {e}"))?;
-    let mut body = vec![0u8; u32::from_be_bytes(n) as usize];
-    s.read_exact(&mut body)
-        .map_err(|e| format!("omni: reply: {e}"))?;
-    parse(
-        std::str::from_utf8(&body).map_err(|e| format!("omni: reply: {e}"))?,
-        origin,
-        scale,
-    )
+/// The trained detector, loaded the first time a hint needs it: loading
+/// starts CUDA, which costs seconds, and a daemon pays that once.
+#[derive(Default)]
+pub struct Trained {
+    model: Option<owndet::Model>,
 }
 
-/// omnid's reply: one `x y w h conf` line per box, in image pixels.
-pub fn parse(text: &str, origin: (i32, i32), scale: f64) -> Result<Vec<Found>, String> {
-    if let Some(e) = text.strip_prefix("error ") {
-        return Err(format!("omni: helper failed: {}", e.trim_end()));
+impl Trained {
+    /// Every box in `png`, a frame whose top-left is at `origin` on screen
+    /// and which holds `scale` image pixels per logical pixel.
+    pub fn ask(
+        &mut self,
+        png: &[u8],
+        origin: (i32, i32),
+        scale: f64,
+    ) -> Result<Vec<Found>, String> {
+        let model = match &mut self.model {
+            Some(m) => m,
+            None => self.model.insert(owndet::Model::load(
+                &owndet::dir().ok_or("owndet: HOME is not set")?,
+            )?),
+        };
+        let boxes = model.detect(&frame::decode_rgb(png)?)?;
+        Ok(found(&boxes, origin, scale))
     }
-    let k = |v: f64| (v / scale).round() as i32;
-    text.lines()
-        .map(|line| {
-            let f: Vec<f64> = line
-                .split_whitespace()
-                .map(str::parse)
-                .collect::<Result<_, _>>()
-                .map_err(|e| format!("omni: bad line {line:?}: {e}"))?;
-            let [x, y, w, h, c] = f[..] else {
-                return Err(format!("omni: bad line {line:?}: want 5 fields"));
-            };
-            Ok(Found {
-                rect: Rect::new(origin.0 + k(x), origin.1 + k(y), k(w), k(h)),
-                conf: c as f32,
-            })
+}
+
+/// The model's boxes, from image pixels into screen coordinates.
+pub fn found(boxes: &[owndet::ImageBox], origin: (i32, i32), scale: f64) -> Vec<Found> {
+    let k = |v: i32| (f64::from(v) / scale).round() as i32;
+    boxes
+        .iter()
+        .map(|&(x, y, w, h, conf)| Found {
+            rect: Rect::new(origin.0 + k(x), origin.1 + k(y), k(w), k(h)),
+            conf,
         })
         .collect()
 }
@@ -112,8 +91,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_reads_boxes_into_screen_space() {
-        let got = parse("10 20 30 40 0.912\n0 0 5 5 0.050\n", (100, 32), 1.0).unwrap();
+    fn found_moves_boxes_into_screen_space() {
+        let got = found(
+            &[(10, 20, 30, 40, 0.912), (0, 0, 5, 5, 0.05)],
+            (100, 32),
+            1.0,
+        );
         assert_eq!(
             got,
             vec![
@@ -130,25 +113,14 @@ mod tests {
     }
 
     #[test]
-    fn parse_divides_out_the_scale() {
-        let got = parse("20 40 60 80 0.5\n", (0, 0), 2.0).unwrap();
+    fn found_divides_out_the_scale() {
+        let got = found(&[(20, 40, 60, 80, 0.5)], (0, 0), 2.0);
         assert_eq!(got[0].rect, Rect::new(10, 20, 30, 40));
     }
 
     #[test]
-    fn parse_surfaces_the_helpers_error() {
-        let e = parse("error ValueError: bad png\n", (0, 0), 1.0).unwrap_err();
-        assert!(e.contains("ValueError: bad png"), "{e}");
-    }
-
-    #[test]
-    fn parse_refuses_a_short_line() {
-        assert!(parse("1 2 3\n", (0, 0), 1.0).is_err());
-    }
-
-    #[test]
-    fn parse_of_nothing_is_no_boxes() {
-        assert_eq!(parse("", (0, 0), 1.0).unwrap(), vec![]);
+    fn found_of_nothing_is_no_boxes() {
+        assert_eq!(found(&[], (0, 0), 1.0), vec![]);
     }
 
     #[test]

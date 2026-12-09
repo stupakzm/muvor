@@ -8,6 +8,7 @@ mod frame;
 mod geom;
 mod ipc;
 mod omni;
+mod owndet;
 mod service;
 mod shell;
 
@@ -97,6 +98,11 @@ muvor 0.1.0
                               item is still there and still looks the same
   muvor detect --dry-run      ... everything but the injection
   muvor detect --after <secs> wait first, to focus another window
+  muvor owndet <png dir> <out dir>
+                              the trained detector over every PNG, one
+                              `.boxes` per screen as tools/detscore.py
+                              reads them: the in-process model, scored
+                              by the same code as the Python one
 
   muvor free                  D12's fallback: drive the pointer by hand with
                               hjkl, accelerating while you hold a direction,
@@ -213,6 +219,7 @@ fn run(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
         Some("capture") => capture_cmd(&rest[1..]),
         Some("sample") => sample_cmd(&rest[1..]),
         Some("detect") => detect_cmd(&rest[1..]),
+        Some("owndet") => owndet_cmd(&rest[1..]),
         Some("free") => free_cmd(&rest[1..]),
         Some("motion") => motion_cmd(&rest[1..]),
         _ => {
@@ -1000,6 +1007,49 @@ fn drift_between(a: &muvor_atspi::Scan, b: &muvor_atspi::Scan) -> Vec<String> {
 /// target, so putting this on the hotkey path would break §5.2's budget for
 /// every window, including the ones AT-SPI already explains perfectly.
 /// What that costs is a decision, and it is not this increment's.
+fn owndet_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
+    let [src, dst] = args else {
+        return Err("usage: muvor owndet <png dir> <out dir>".into());
+    };
+    let mut model = owndet::Model::load(&owndet::dir().ok_or("owndet: HOME is not set")?)?;
+    std::fs::create_dir_all(dst)?;
+    let mut names: Vec<_> = std::fs::read_dir(src)?
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter_map(|n| n.strip_suffix(".png").map(str::to_owned))
+        .collect();
+    names.sort();
+    let mut times = Vec::new();
+    for name in &names {
+        let rgb = frame::decode_rgb(&std::fs::read(
+            std::path::Path::new(src).join(format!("{name}.png")),
+        )?)?;
+        let t = std::time::Instant::now();
+        let boxes = model.detect(&rgb)?;
+        times.push(t.elapsed());
+        let text: String = boxes
+            .iter()
+            .map(|(x, y, w, h, c)| format!("{x} {y} {w} {h} {c:.3}\n"))
+            .collect();
+        std::fs::write(
+            std::path::Path::new(dst).join(format!("{name}.boxes")),
+            text,
+        )?;
+    }
+    // The first run pays CUDA's start-up and is not the model's time.
+    let mut kept = times.split_off(times.len().min(1));
+    kept.sort();
+    println!("{} screens -> {dst}", names.len());
+    if let (Some(mid), Some(worst)) = (kept.get(kept.len() / 2), kept.last()) {
+        println!(
+            "resize + model time: median {:.1} ms, worst {:.1} ms over {} screens",
+            mid.as_secs_f64() * 1e3,
+            worst.as_secs_f64() * 1e3,
+            kept.len()
+        );
+    }
+    Ok(())
+}
+
 fn detect_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     let mut out = None;
     let mut click = None;
@@ -1562,6 +1612,7 @@ fn assemble(
     deep: bool,
     panes: &[Pane],
     shell: &shell::Shell,
+    trained: &mut omni::Trained,
     span: (f64, f64),
     origin_x: f64,
     out: Out<'_>,
@@ -1631,7 +1682,7 @@ fn assemble(
         let luma = frame::decode(&shot.png, (shot.x, shot.y))?;
         let params = muvor_core::Params::for_scale(shot.scale);
         let model = if only {
-            Some(omni::ask(&shot.png, (shot.x, shot.y), shot.scale)?)
+            Some(trained.ask(&shot.png, (shot.x, shot.y), shot.scale)?)
         } else {
             None
         };
@@ -1839,6 +1890,7 @@ enum Aim {
 fn revalidate_cv(
     shell: &shell::Shell,
     det: &muvor_atspi::Detector,
+    trained: &mut omni::Trained,
     claim: &muvor_core::CvClaim,
     win: &shell::Window,
     above: &[Rect],
@@ -1848,7 +1900,7 @@ fn revalidate_cv(
     let area = clip(Rect::new(win.x, win.y, win.w, win.h), luma.bounds());
     let only = omni::enabled();
     let model = if only {
-        Some(omni::ask(&shot.png, (shot.x, shot.y), shot.scale)?)
+        Some(trained.ask(&shot.png, (shot.x, shot.y), shot.scale)?)
     } else {
         None
     };
@@ -2760,6 +2812,8 @@ pub struct Session {
     mapping: Option<geom::Mapping>,
     /// Hints served. `0` means the next one pays for the calibration.
     hints: u64,
+    /// The `detector-only` model, loaded by the first hint that needs it.
+    trained: omni::Trained,
 }
 
 impl Session {
@@ -2770,6 +2824,7 @@ impl Session {
             client: Client::connect()?,
             mapping: None,
             hints: 0,
+            trained: omni::Trained::default(),
         })
     }
 
@@ -3075,6 +3130,7 @@ fn hint(
         deep,
         &panes,
         &session.shell,
+        &mut session.trained,
         (span_w, span_h),
         mapping.origin().0,
         &mut *out,
@@ -3215,6 +3271,7 @@ fn hint(
                     true,
                     &panes,
                     &session.shell,
+                    &mut session.trained,
                     (span_w, span_h),
                     mapping.origin().0,
                     &mut *out,
@@ -3395,8 +3452,14 @@ fn hint(
             // webtest dbl-tap/tri-tap/tri-para/list-scroll under owndetd).
             let t = std::time::Instant::now();
             let pane = &panes[cv_pane[i]];
-            let verdict =
-                revalidate_cv(&session.shell, &session.det, claim, &pane.win, &pane.above)?;
+            let verdict = revalidate_cv(
+                &session.shell,
+                &session.det,
+                &mut session.trained,
+                claim,
+                &pane.win,
+                &pane.above,
+            )?;
             say!(
                 out,
                 "validate         {:>6.2} ms  {}",

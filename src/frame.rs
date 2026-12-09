@@ -30,12 +30,28 @@ impl Luma {
     }
 }
 
-/// Decode a captured PNG to luma.
-///
-/// Rec. 601 weights, in integers: the coefficients differ between 601 and
-/// 709 by a few percent and nothing downstream is sensitive to it, but
-/// picking one and saying so is cheaper than wondering later.
-pub fn decode(png: &[u8], origin: (i32, i32)) -> Result<Luma, String> {
+/// One decoded frame in colour, 3 bytes per pixel, for the trained model,
+/// which was trained on colour (plan.md §13).
+pub struct Rgb {
+    pub pixels: Vec<u8>,
+    pub w: usize,
+    pub h: usize,
+}
+
+/// Decode a captured PNG to RGB, dropping alpha as Pillow's `convert("RGB")`
+/// does — the frame the model is fed must be the one it was scored on.
+pub fn decode_rgb(png: &[u8]) -> Result<Rgb, String> {
+    let (buf, w, h, channels) = read(png)?;
+    let pixels = buf
+        .chunks_exact(channels)
+        .take(w * h)
+        .flat_map(|px| [px[0], px[1], px[2]])
+        .collect();
+    Ok(Rgb { pixels, w, h })
+}
+
+/// The PNG's 8-bit RGB(A) bytes, width, height and channels per pixel.
+fn read(png: &[u8]) -> Result<(Vec<u8>, usize, usize, usize), String> {
     let decoder = png::Decoder::new(std::io::Cursor::new(png));
     let mut reader = decoder
         .read_info()
@@ -62,7 +78,16 @@ pub fn decode(png: &[u8], origin: (i32, i32)) -> Result<Luma, String> {
             "capture has {channels} channel(s); muvor's decoder expects RGB or RGBA"
         ));
     }
+    Ok((buf, w, h, channels))
+}
 
+/// Decode a captured PNG to luma.
+///
+/// Rec. 601 weights, in integers: the coefficients differ between 601 and
+/// 709 by a few percent and nothing downstream is sensitive to it, but
+/// picking one and saying so is cheaper than wondering later.
+pub fn decode(png: &[u8], origin: (i32, i32)) -> Result<Luma, String> {
+    let (buf, w, h, channels) = read(png)?;
     let mut pixels = vec![0u8; w * h];
     for (out, px) in pixels.iter_mut().zip(buf.chunks_exact(channels)) {
         let (r, g, b) = (px[0] as u32, px[1] as u32, px[2] as u32);
@@ -120,6 +145,14 @@ mod tests {
             g > r && r > b,
             "expected green > red > blue, got {g} {r} {b}"
         );
+    }
+
+    #[test]
+    fn rgb_drops_alpha_and_keeps_the_channels_in_order() {
+        let px = [10u8, 20, 30, 0, 40, 50, 60, 255];
+        let got = decode_rgb(&rgba_png(2, 1, &px)).expect("decodes");
+        assert_eq!((got.w, got.h), (2, 1));
+        assert_eq!(got.pixels, vec![10, 20, 30, 40, 50, 60]);
     }
 
     #[test]
