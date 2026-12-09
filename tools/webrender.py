@@ -22,12 +22,14 @@ here, not left to the URL list:
 The corpus stays outside the repo and is never shared (§13.6).
 """
 
+import contextlib
 import datetime
 import fnmatch
 import hashlib
 import http.client
 import json
 import os
+import signal
 import sys
 import time
 import urllib.error
@@ -217,6 +219,36 @@ def fetch(url):
         return e.code, {k.lower(): v for k, v in e.headers.items()}, ""
 
 
+# Wall-clock limits. urllib's timeout is per read, so a server that trickles
+# bytes never trips it; Playwright's evaluate has no timeout at all, and a
+# page in a script loop hung the web3 run for 100 min (2026-12-08).
+CHECK_DEADLINE = 60
+SHOT_DEADLINE = 90  # goto's 30 s, the waits, the screenshot, the extract
+
+
+class Deadline(TimeoutError):
+    """A step ran past its deadline. A TimeoutError, so the handlers that
+    refuse or fail one URL take it, and the run goes on."""
+
+
+@contextlib.contextmanager
+def deadline(seconds):
+    """Raise Deadline in the main thread if the block runs past `seconds`.
+
+    SIGALRM interrupts Playwright's wait on its driver; the browser stays
+    usable for the next page (selftest)."""
+    def expire(_sig, _frame):
+        raise Deadline(f"no answer in {seconds} s")
+
+    old = signal.signal(signal.SIGALRM, expire)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old)
+
+
 def refusal(url):
     """Why this URL may not be rendered, or None.
 
@@ -224,7 +256,8 @@ def refusal(url):
     checking is a refusal, logged with its cause, never a crash of the run.
     """
     try:
-        return checks(url)
+        with deadline(CHECK_DEADLINE):
+            return checks(url)
     # URLError is an OSError; a bad host, InvalidURL and UnicodeError are
     # ValueErrors; a body cut short (IncompleteRead) is an HTTPException.
     except (OSError, ValueError, http.client.HTTPException) as e:
@@ -304,7 +337,8 @@ def run(urls_file, out):
             for vp, dark, scroll in variants(url):
                 name = f"{host(url)}-{hashlib.sha1(url.encode()).hexdigest()[:8]}-{vp[0]}{'d' if dark else ''}{'s' if scroll else ''}"
                 try:
-                    final, png, boxes = shoot(browser, url, vp, dark, scroll)
+                    with deadline(SHOT_DEADLINE):
+                        final, png, boxes = shoot(browser, url, vp, dark, scroll)
                 except Exception as e:  # one page's failure is logged, not fatal to the run
                     log(out, "FAIL", url, f"{type(e).__name__}: {str(e)[:120]}")
                     print(f"fail  {url}: {type(e).__name__}")
@@ -406,6 +440,29 @@ def selftest():
             return [[1, 2, 30, 40, "button"]]
 
     assert extract(Page()) == [[1, 2, 30, 40, "button"]]
+
+    # A page stuck in a script loop never answers evaluate, which has no
+    # timeout of its own: the web3 run sat 100 min on one. The deadline
+    # breaks it off, and the browser serves the next page.
+    with sync_playwright() as p:
+        browser = p.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
+        ctx = browser.new_context()
+        page = ctx.new_page()
+        page.set_content("<p>x</p><script>setTimeout(() => { for (;;) {} }, 100)</script>")
+        page.wait_for_timeout(400)
+        t = time.monotonic()
+        try:
+            with deadline(2):
+                extract(page)
+            raise AssertionError("a hung page was extracted")
+        except Deadline:
+            pass
+        assert time.monotonic() - t < 5, time.monotonic() - t
+        ctx.close()
+        page = browser.new_page()
+        page.set_content(FIXTURE)
+        assert extract(page), "the browser is unusable after a deadline"
+        browser.close()
     print("webrender selftest: ok")
 
 

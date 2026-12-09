@@ -80,4 +80,19 @@ w.fetch = cut_short
 why = w.refusal("https://chunked.test/")
 assert why and "unreachable" in why, why
 
+# A server that trickles bytes defeats urllib's per-read timeout: the whole
+# check has a deadline, and missing it is a refusal, not a stalled run.
+def trickle(_url):
+    import time
+    time.sleep(30)
+
+
+w.fetch = trickle
+w.CHECK_DEADLINE = 1
+import time  # noqa: E402
+t = time.monotonic()
+why = w.refusal("https://trickle.test/")
+assert why and "unreachable" in why, why
+assert time.monotonic() - t < 5, time.monotonic() - t
+
 print("webrender: ok")
