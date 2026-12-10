@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Train the own detector (plan.md §13.3 phase 2): D-FINE-S, one class, from
+# Train the own detector (plan.md §13.3 phase 2): D-FINE-S, or -M for a
+# muvor_m* config, one class, from
 # COCO-only weights — never the Objects365 ones (§13.5).
 #
 #   [CONFIG=muvor_s960] bash tools/dettrain.sh [COCO_DIR] [extra train.py args...]
@@ -15,7 +16,6 @@ here=$(cd "$(dirname "$0")" && pwd)
 dfine=${DFINE:-$HOME/.local/share/muvor/dfine}
 coco=${1:-$HOME/tmp/muvor-train/coco}
 shift || true
-weights=$dfine/weights/dfine_s_coco.pth
 if [ ! -x "$dfine/venv/bin/python" ]; then
     [ -d "$dfine" ] || git clone https://github.com/Peterande/D-FINE.git "$dfine"
     python3 -m venv "$dfine/venv"
@@ -27,13 +27,16 @@ if [ ! -x "$dfine/venv/bin/python" ]; then
     "$dfine/venv/bin/pip" install -r "$dfine/requirements.txt" \
         "faster-coco-eval==1.6.7" matplotlib
 fi
+config=${CONFIG:-muvor_s}
+# The COCO weights must be the config's model size: S's into M fails to load.
+case $config in muvor_m*) size=m ;; *) size=s ;; esac
+weights=$dfine/weights/dfine_${size}_coco.pth
 if [ ! -f "$weights" ]; then
     mkdir -p "$dfine/weights"
     curl -fL -o "$weights.part" \
-        https://github.com/Peterande/storage/releases/download/dfinev1.0/dfine_s_coco.pth
+        https://github.com/Peterande/storage/releases/download/dfinev1.0/dfine_${size}_coco.pth
     mv "$weights.part" "$weights"
 fi
-config=${CONFIG:-muvor_s}
 for y in "$here"/dfine/*.yml; do
     sed "s|COCO_DIR|$coco|" "$y" >"$dfine/configs/dfine/custom/$(basename "$y")"
 done

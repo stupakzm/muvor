@@ -1,0 +1,77 @@
+# D-FINE-M at 960x960, one class, from COCO-only weights (plan.md §13.3):
+# muvor_s960's data and schedule on the larger model. The remaining false
+# positives are headings and body text the S model takes for links.
+# tools/dettrain.sh copies this into configs/dfine/custom/ and picks the M
+# weights for any config named muvor_m*.
+__include__: [
+  'dfine_hgnetv2_m_custom.yml',
+]
+
+output_dir: ./output/muvor_m960
+
+num_classes: 1
+remap_mscoco_category: False
+
+eval_spatial_size: [960, 960]
+
+epochs: 36
+
+train_dataloader:
+  total_batch_size: 2   # S at 960 used ~2.8 of 6 GB at batch 2
+  num_workers: 4
+  dataset:
+    img_folder: /
+    ann_file: COCO_DIR/train.json
+    transforms:
+      ops:
+        - {type: RandomPhotometricDistort, p: 0.5}
+        - {type: RandomZoomOut, fill: 0}
+        - {type: RandomIoUCrop, p: 0.8}
+        - {type: SanitizeBoundingBoxes, min_size: 1}
+        - {type: RandomHorizontalFlip}
+        - {type: Resize, size: [960, 960], }
+        - {type: SanitizeBoundingBoxes, min_size: 1}
+        - {type: ConvertPILImage, dtype: 'float32', scale: True}
+        - {type: ConvertBoxes, fmt: 'cxcywh', normalize: True}
+      policy:
+        epoch: 30
+  collate_fn:
+    base_size: 960
+    stop_epoch: 30
+    base_size_repeat: 3
+    ema_restart_decay: 0.9999
+
+val_dataloader:
+  total_batch_size: 2
+  num_workers: 4
+  dataset:
+    img_folder: /
+    ann_file: COCO_DIR/val.json
+    transforms:
+      ops:
+        - {type: Resize, size: [960, 960], }
+        - {type: ConvertPILImage, dtype: 'float32', scale: True}
+
+ema:
+  warmups: 200
+
+lr_warmup_scheduler:
+  warmup_duration: 100
+
+# Half of upstream M's rates, as muvor_s halves upstream S's.
+optimizer:
+  type: AdamW
+  params:
+    -
+      params: '^(?=.*backbone)(?!.*norm|bn).*$'
+      lr: 0.0000125
+    -
+      params: '^(?=.*backbone)(?=.*norm|bn).*$'
+      lr: 0.0000125
+      weight_decay: 0.
+    -
+      params: '^(?=.*(?:encoder|decoder))(?=.*(?:norm|bn|bias)).*$'
+      weight_decay: 0.
+  lr: 0.000125
+  betas: [0.9, 0.999]
+  weight_decay: 0.000125
