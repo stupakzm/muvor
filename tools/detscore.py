@@ -14,6 +14,12 @@ holds the target's centre, and the target holds the box's centre (muvor clicks
 a box's centre). IoU is printed but decides nothing — a box twice the size of
 a button still clicks it. Matching is one-to-one, surest box first, so one
 giant box cannot count as finding everything under it.
+
+**on-tgt** is the share of boxes whose click lands on some target, found or
+not: precision counts a second label on a card, or one on a line inside it,
+as wrong, though its click does what the user wanted. 1 - on-tgt is the
+share of clicks that land on nothing a user could want, the precision goal
+since 2026-12-10 (plan.md).
 """
 
 import os
@@ -70,6 +76,11 @@ def score(truth, preds, min_conf):
     return len(truth), len(kept), ious
 
 
+def on_target(truth, preds, min_conf):
+    """How many boxes at or above `min_conf` click on some target."""
+    return sum(1 for p in preds if p[4] >= min_conf and any(holds(t, centre(p)) for t in truth))
+
+
 def screens(truth_dir):
     names = sorted(f[: -len(".truth")] for f in os.listdir(truth_dir) if f.endswith(".truth"))
     if not names:
@@ -82,20 +93,20 @@ def ratio(a, b):
 
 
 def cmd_score(truth_dir, pred_dir, min_conf):
-    rows, T, K, M, I = [], 0, 0, 0, 0.0
+    rows, T, K, M, I, O = [], 0, 0, 0, 0.0, 0
     for name in screens(truth_dir):
         truth = read_boxes(os.path.join(truth_dir, name + ".truth"), 4)
         # A missing answer is an error, not a zero: a detector that crashed
         # on one screen must not read as one that found nothing there.
         preds = read_boxes(os.path.join(pred_dir, name + ".boxes"), 5)
         t, k, ious = score(truth, preds, min_conf)
-        m = len(ious)
-        rows.append(f"{name:<32} {t:5} {k:5} {m:5}  {ratio(m, t)}  {ratio(m, k)}  {ratio(sum(ious), m)}")
-        T, K, M, I = T + t, K + k, M + m, I + sum(ious)
+        m, o = len(ious), on_target(truth, preds, min_conf)
+        rows.append(f"{name:<32} {t:5} {k:5} {m:5}  {ratio(m, t)}  {ratio(m, k)}  {ratio(sum(ious), m)}  {ratio(o, k)}")
+        T, K, M, I, O = T + t, K + k, M + m, I + sum(ious), O + o
     print(f"min conf {min_conf}")
-    print(f"{'screen':<32} {'tgt':>5} {'box':>5} {'hit':>5}  recall precis  IoU")
+    print(f"{'screen':<32} {'tgt':>5} {'box':>5} {'hit':>5}  recall precis  IoU    on-tgt")
     print("\n".join(rows))
-    print(f"{'ALL':<32} {T:5} {K:5} {M:5}  {ratio(M, T)}  {ratio(M, K)}  {ratio(I, M)}")
+    print(f"{'ALL':<32} {T:5} {K:5} {M:5}  {ratio(M, T)}  {ratio(M, K)}  {ratio(I, M)}  {ratio(O, K)}")
 
 
 def main(argv):

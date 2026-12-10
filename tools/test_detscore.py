@@ -37,6 +37,12 @@ assert ious == [1.0], ious
 t, k, ious = detscore.score([BUTTON], [(100, 100, 40, 20, 0.1)], 0.25)
 assert (k, ious) == (0, []), (k, ious)
 
+# on-tgt: a line inside a card misses as a match but still clicks the card;
+# a box on nothing does not. Below min conf a box is not counted.
+CARD = (100, 100, 200, 100)
+assert detscore.on_target([CARD], [(110, 110, 50, 10, 0.9), (400, 400, 10, 10, 0.9)], 0.25) == 1
+assert detscore.on_target([CARD], [(110, 110, 50, 10, 0.1)], 0.25) == 0
+
 # The file side: totals, and a missing answer is an error, not a zero.
 d = tempfile.mkdtemp()
 truth, pred = os.path.join(d, "t"), os.path.join(d, "p")
@@ -51,6 +57,7 @@ with redirect_stdout(out):
     detscore.cmd_score(truth, pred, 0.25)
 all_line = out.getvalue().splitlines()[-1].split()
 assert all_line[:6] == ["ALL", "2", "2", "1", "0.500", "0.500"], all_line
+assert all_line[-1] == "0.500", all_line
 
 with open(os.path.join(truth, "b.truth"), "w") as f:
     f.write("1 1 5 5\n")
