@@ -5,6 +5,7 @@
 //! OmniParser's (AGPL, never linked) and then muvor's own.
 
 use muvor_core::Rect;
+use muvor_core::place::{BADGE_H, BADGE_W};
 
 use crate::{frame, owndet};
 
@@ -73,16 +74,39 @@ pub fn found(boxes: &[owndet::ImageBox], origin: (i32, i32), scale: f64) -> Vec<
 }
 
 /// The targets in one window: boxes at least [`MIN_CONF`] sure, whose centre
-/// is inside `area` and not under anything in `occupied`.
+/// is inside `area` and not under anything in `occupied`, and not crowded.
+///
+/// **Crowded** means the centre is less than one badge from a surer box's
+/// centre. Two badges that close overlap, and a cluster of them reads as
+/// overlay rather than as places to click (the user, 2026-12-10). On
+/// coco4/val one badge dropped 6% of the boxes for 1.5 points of recall,
+/// twice that cost 8 (a scratch measure, not a committed one).
 pub fn items_in(found: &[Found], area: Rect, occupied: &[Rect]) -> Vec<Rect> {
-    found
+    let mut sure: Vec<&Found> = found
         .iter()
         .filter(|f| f.conf >= MIN_CONF && f.rect.w > 0 && f.rect.h > 0)
-        .map(|f| f.rect)
-        .filter(|r| {
-            muvor_core::is_covered(r.centre(), &[area])
-                && !muvor_core::is_covered(r.centre(), occupied)
+        .filter(|f| {
+            muvor_core::is_covered(f.rect.centre(), &[area])
+                && !muvor_core::is_covered(f.rect.centre(), occupied)
         })
+        .collect();
+    sure.sort_by(|a, b| b.conf.total_cmp(&a.conf));
+    let mut keep: Vec<&Found> = Vec::new();
+    for f in sure {
+        let (x, y) = f.rect.centre();
+        let crowded = keep.iter().any(|k| {
+            let (kx, ky) = k.rect.centre();
+            (x - kx).abs() < BADGE_W && (y - ky).abs() < BADGE_H
+        });
+        if !crowded {
+            keep.push(f);
+        }
+    }
+    // The model's own order, which the callers had before this filter.
+    found
+        .iter()
+        .filter(|f| keep.iter().any(|k| std::ptr::eq(*k, *f)))
+        .map(|f| f.rect)
         .collect()
 }
 
@@ -140,6 +164,31 @@ mod tests {
         assert_eq!(
             items_in(&found, area, &above),
             vec![Rect::new(10, 10, 10, 10)]
+        );
+    }
+
+    #[test]
+    fn a_box_within_one_badge_of_a_surer_one_gets_no_label() {
+        let f = |x, y, conf| Found {
+            rect: Rect::new(x, y, 10, 10),
+            conf,
+        };
+        let found = [
+            f(10, 10, 0.5),                 // far from all: kept, still first
+            f(200, 100, 0.9),               // the surest
+            f(200 + BADGE_W - 1, 110, 0.4), // crowded by it
+            f(200 + BADGE_W, 100, 0.6),     // one badge across: kept
+            f(200, 100 + BADGE_H, 0.3),     // one badge down: kept
+        ];
+        let area = Rect::new(0, 0, 400, 400);
+        assert_eq!(
+            items_in(&found, area, &[]),
+            vec![
+                Rect::new(10, 10, 10, 10),
+                Rect::new(200, 100, 10, 10),
+                Rect::new(200 + BADGE_W, 100, 10, 10),
+                Rect::new(200, 100 + BADGE_H, 10, 10),
+            ]
         );
     }
 
