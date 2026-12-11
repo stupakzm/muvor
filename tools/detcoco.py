@@ -20,6 +20,13 @@ MIN_CONF is chosen there, never on the held-out set (§13.3).
 Shots with fewer than `--min-boxes` boxes are dropped and counted: the Tranco
 run renders dead and infra domains as near-blank pages, which would train
 "nothing here" on pages that merely failed.
+
+A `<name>.text` beside the `.truth` (webrender since §13.7 A1) adds its lines
+as class `text` (id 1): text no click is meant for, named rather than left
+as background. A `<name>.ignore` lists pixels the DOM cannot label (canvas,
+video); a shot they cover more than `--max-ignore` of is dropped, since
+D-FINE has no ignore flag. They are rare (2 of the first 93 web5 shots), so
+a dropped shot costs less than a copy of every image with them blanked.
 """
 
 import argparse
@@ -53,9 +60,15 @@ def png_size(path):
     return struct.unpack(">II", head[16:24])
 
 
-def convert(srcs, val_pct, min_boxes):
+def beside(src, name, ext):
+    """The boxes of `<name><ext>` in `src`, or none if there is no such file."""
+    path = os.path.join(src, name + ext)
+    return read_boxes(path, 4) if os.path.exists(path) else []
+
+
+def convert(srcs, val_pct, min_boxes, max_ignore=0.1):
     sets = {"train": [], "val": []}
-    dropped = 0
+    dropped = ignored = 0
     for src in srcs:
         for fn in sorted(os.listdir(src)):
             if not fn.endswith(".truth"):
@@ -66,21 +79,25 @@ def convert(srcs, val_pct, min_boxes):
             if len(boxes) < min_boxes:
                 dropped += 1
                 continue
+            w, h = png_size(png)
+            if sum(bw * bh for _x, _y, bw, bh in beside(src, name, ".ignore")) > max_ignore * w * h:
+                ignored += 1
+                continue
             s = site(name)
-            sets["val" if is_val(s, val_pct) else "train"].append((png, boxes, s))
+            labelled = [(b, 0) for b in boxes] + [(b, 1) for b in beside(src, name, ".text")]
+            sets["val" if is_val(s, val_pct) else "train"].append((png, w, h, labelled, s))
     out = {}
     for split, shots in sets.items():
         images, anns = [], []
-        for png, boxes, s in shots:
-            w, h = png_size(png)
+        for png, w, h, labelled, s in shots:
             iid = len(images)
             images.append({"id": iid, "file_name": png, "width": w, "height": h, "site": s})
-            for x, y, bw, bh in boxes:
-                anns.append({"id": len(anns), "image_id": iid, "category_id": 0,
+            for (x, y, bw, bh), cat in labelled:
+                anns.append({"id": len(anns), "image_id": iid, "category_id": cat,
                              "bbox": [x, y, bw, bh], "area": bw * bh, "iscrowd": 0})
         out[split] = {"images": images, "annotations": anns,
-                      "categories": [{"id": 0, "name": "target"}]}
-    return out, dropped
+                      "categories": [{"id": 0, "name": "target"}, {"id": 1, "name": "text"}]}
+    return out, dropped, ignored
 
 
 def link_split(dirname, coco):
@@ -102,8 +119,9 @@ def main(argv):
     ap.add_argument("src", nargs="+")
     ap.add_argument("--val-pct", type=int, default=10)
     ap.add_argument("--min-boxes", type=int, default=3)
+    ap.add_argument("--max-ignore", type=float, default=0.1)
     a = ap.parse_args(argv)
-    out, dropped = convert(a.src, a.val_pct, a.min_boxes)
+    out, dropped, ignored = convert(a.src, a.val_pct, a.min_boxes, a.max_ignore)
     os.makedirs(a.out, exist_ok=True)
     for split, coco in out.items():
         with open(os.path.join(a.out, split + ".json"), "w") as f:
@@ -112,7 +130,8 @@ def main(argv):
         print(f"{split}: {len(coco['images'])} shots, {sites} sites, "
               f"{len(coco['annotations'])} boxes")
     link_split(os.path.join(a.out, "val"), out["val"])
-    print(f"dropped: {dropped} shots with < {a.min_boxes} boxes")
+    print(f"dropped: {dropped} shots with < {a.min_boxes} boxes, "
+          f"{ignored} with > {a.max_ignore:.0%} unlabellable")
 
 
 if __name__ == "__main__":

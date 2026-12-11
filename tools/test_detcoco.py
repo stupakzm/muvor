@@ -43,9 +43,9 @@ with tempfile.TemporaryDirectory() as d:
         shot(d, f"{h}-00000000-1920", 3)
         shot(d, f"{h}-00000000-1920s", 4)
     shot(d, f"{t}-11111111-1600", 2)  # a near-blank render
-    out, dropped = detcoco.convert([d], 50, 3)
+    out, dropped, ignored = detcoco.convert([d], 50, 3)
 
-    assert dropped == 1, dropped
+    assert (dropped, ignored) == (1, 0), (dropped, ignored)
     for split, host in (("val", v), ("train", t)):
         sites = {i["site"] for i in out[split]["images"]}
         assert sites == {host}, (split, sites)
@@ -66,5 +66,28 @@ with tempfile.TemporaryDirectory() as d:
     assert got == want, got
     assert os.path.samefile(os.path.join(link, want[0]), os.path.join(d, want[0]))
     detcoco.link_split(link, out["val"])  # a rerun replaces, not fails
+
+# §13.7: a shot's .text lines are class 1 beside its targets, and a shot
+# whose .ignore covers more than max_ignore of it is dropped (no ignore
+# flag in D-FINE). A shot with neither file reads as before.
+with tempfile.TemporaryDirectory() as d:
+    def beside(name, ext, lines):
+        with open(os.path.join(d, name + ext), "w") as f:
+            f.write("# web https://x.test/\n" + "".join(line + "\n" for line in lines))
+
+    shot(d, "a.example-00000000-1920", 3, 100, 100)
+    beside("a.example-00000000-1920", ".text", ["0 50 60 10  # web text:h2"])
+    beside("a.example-00000000-1920", ".ignore", ["0 0 10 10  # web ignore:canvas"])  # 1%
+    shot(d, "b.example-00000000-1920", 3, 100, 100)
+    beside("b.example-00000000-1920", ".ignore", ["0 0 50 50  # web ignore:video"])  # 25%
+    out, dropped, ignored = detcoco.convert([d], 0, 3)
+    assert (dropped, ignored) == (0, 1), (dropped, ignored)
+    tr = out["train"]
+    assert [i["site"] for i in tr["images"]] == ["a.example"], tr["images"]
+    cats = sorted((a["category_id"], a["bbox"]) for a in tr["annotations"])
+    assert cats == [(0, [0, 1, 2, 3]), (0, [1, 1, 2, 3]), (0, [2, 1, 2, 3]), (1, [0, 50, 60, 10])], cats
+    assert [c["name"] for c in tr["categories"]] == ["target", "text"]
+    _, _, ignored = detcoco.convert([d], 0, 3, max_ignore=0.3)
+    assert ignored == 0
 
 print("detcoco: ok")
