@@ -95,7 +95,8 @@ impl Model {
             .map_err(e)?;
         let (_, boxes) = out["boxes"].try_extract_tensor::<f32>().map_err(e)?;
         let (_, scores) = out["scores"].try_extract_tensor::<f32>().map_err(e)?;
-        Ok(to_boxes(boxes, scores))
+        let (_, labels) = out["labels"].try_extract_tensor::<i64>().map_err(e)?;
+        Ok(to_boxes(boxes, scores, labels))
     }
 }
 
@@ -187,14 +188,29 @@ fn coeffs(inp: usize, out: usize) -> (Vec<(usize, usize)>, Vec<Vec<i64>>) {
     (bounds, all)
 }
 
-/// The model's corners and scores -> deduplicated boxes in whole pixels,
-/// rounded as Python's `round` does (half to even), so this matches
-/// `tools/detpredict.py`'s `to_boxes` box for box.
-pub fn to_boxes(xyxy: &[f32], scores: &[f32]) -> Vec<ImageBox> {
+/// The class of text no click is meant for (plan.md §13.7 A4).
+const TEXT: i64 = 1;
+
+/// The model's corners, scores and labels -> deduplicated target boxes in
+/// whole pixels, rounded as Python's `round` does (half to even), so this
+/// matches `tools/detpredict.py`'s `to_boxes` box for box.
+///
+/// The postprocessor ranks every (query, class) pair, so one query's box can
+/// come back as a target and as text at identical corners: it is a target
+/// only if its target score beats its text score. A one-class model labels
+/// everything 0 and keeps everything.
+pub fn to_boxes(xyxy: &[f32], scores: &[f32], labels: &[i64]) -> Vec<ImageBox> {
     let r = |v: f32| f64::from(v).round_ties_even() as i32;
-    let found = xyxy
-        .chunks_exact(4)
-        .zip(scores)
+    let found = || xyxy.chunks_exact(4).zip(scores).zip(labels);
+    let text = |b: &[f32]| {
+        found()
+            .filter(|&((t, _), &k)| k == TEXT && t == b)
+            .map(|((_, &s), _)| s)
+            .fold(0f32, f32::max)
+    };
+    let found = found()
+        .filter(|&((b, &s), &k)| k != TEXT && s > text(b))
+        .map(|(bs, _)| bs)
         .filter(|&(_, &s)| f64::from(s) >= FLOOR)
         .map(|(b, &s)| {
             let (x, y) = (r(b[0]), r(b[1]));
@@ -310,10 +326,26 @@ mod tests {
                 100.4, 100.6, 140.4, 120.6, 101.0, 101.0, 141.0, 121.0, 0.0, 0.0, 5.0, 5.0,
             ],
             &[0.9, 0.6, 0.005],
+            &[0, 0, 0],
         );
         assert_eq!(got, vec![(100, 101, 40, 20, 0.9)]);
         // Half to even, as Python's round: 100.5 -> 100, 101.5 -> 102.
-        let got = to_boxes(&[100.5, 101.5, 140.5, 121.5], &[0.9]);
+        let got = to_boxes(&[100.5, 101.5, 140.5, 121.5], &[0.9], &[0]);
         assert_eq!(got, vec![(100, 102, 40, 20, 0.9)]);
+    }
+
+    #[test]
+    fn a_box_is_a_target_only_where_its_target_score_beats_text() {
+        // detpredict's test, case for case: a heading called text first
+        // goes, a link called target first stays at its target score, a
+        // box only ever named text is never a target.
+        let (heading, link, para) = (
+            [10.0, 10.0, 200.0, 40.0],
+            [10.0, 60.0, 80.0, 76.0],
+            [10.0, 90.0, 300.0, 106.0],
+        );
+        let xyxy = [heading, heading, link, link, para].concat();
+        let got = to_boxes(&xyxy, &[0.8, 0.5, 0.7, 0.2, 0.9], &[1, 0, 0, 1, 1]);
+        assert_eq!(got, vec![(10, 60, 70, 16, 0.7)]);
     }
 }

@@ -40,10 +40,29 @@ def dedupe(boxes):
     return keep
 
 
-def to_boxes(xyxy, scores):
-    """Model corners and scores -> deduped `(x, y, w, h, conf)` in whole pixels."""
+TEXT = 1  # the class of text no click is meant for (plan.md §13.7 A4)
+
+
+def targets_only(xyxy, scores, labels):
+    """The model's target boxes, each with its target score.
+
+    The postprocessor ranks every (query, class) pair, so one query's box
+    can come back once as a target and once as text, at identical corners.
+    It is a target only if its target score beats its text score; a
+    one-class model labels everything 0 and keeps everything.
+    """
+    text = {}
+    for b, s, k in zip(xyxy, scores, labels):
+        if k == TEXT:
+            text[tuple(b)] = max(s, text.get(tuple(b), 0.0))
+    return [(b, s) for b, s, k in zip(xyxy, scores, labels) if k != TEXT and s > text.get(tuple(b), 0.0)]
+
+
+def to_boxes(xyxy, scores, labels):
+    """Model corners, scores and labels -> deduped target `(x, y, w, h, conf)`
+    in whole pixels."""
     out = []
-    for (x0, y0, x1, y1), s in zip(xyxy, scores):
+    for (x0, y0, x1, y1), s in targets_only(xyxy, scores, labels):
         if s >= FLOOR:
             x, y = round(x0), round(y0)
             out.append((x, y, round(x1) - x, round(y1) - y, s))
@@ -99,11 +118,11 @@ def main(argv):
             sync = torch.cuda.synchronize if device == "cuda" else (lambda: None)
             sync()
             t0 = time.perf_counter()
-            _, boxes, scores = post(model(tf(im).unsqueeze(0).to(device)), size)
+            labels, boxes, scores = post(model(tf(im).unsqueeze(0).to(device)), size)
             sync()
             times.append(time.perf_counter() - t0)
             with open(os.path.join(a.pred_dir, name + ".boxes"), "w") as f:
-                for b in to_boxes(boxes[0].tolist(), scores[0].tolist()):
+                for b in to_boxes(boxes[0].tolist(), scores[0].tolist(), labels[0].tolist()):
                     f.write("%d %d %d %d %.3f\n" % b)
     print(f"{len(names)} screens -> {a.pred_dir}")
     kept = sorted(times[1:])
