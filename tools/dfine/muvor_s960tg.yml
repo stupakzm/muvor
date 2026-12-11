@@ -1,0 +1,8 @@
+# muvor_s960t trained with gtkgen's windows added (plan.md §13.7 C): the
+# same model and schedule, one more data source, so the comparison with
+# muvor_s960t measures the data alone.
+__include__: [
+  'muvor_s960t.yml',
+]
+
+output_dir: ./output/muvor_s960tg
