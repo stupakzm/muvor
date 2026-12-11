@@ -147,14 +147,26 @@ EXTRACT = r"""
   for (const [x0, y0, x1, y1, tag] of lines) {
     if (!targets.some(t => meets(t, [x0, y0, x1, y1]))) out.push([x0, y0, x1 - x0, y1 - y0, tag]);
   }
+  // Pixels the DOM cannot label (§13.7 A2): a canvas or a video may draw
+  // buttons no element declares, so training must not call them background.
+  for (const e of all) {
+    if (!/^(CANVAS|VIDEO|EMBED|OBJECT)$/.test(e.tagName)) continue;
+    const r = e.getBoundingClientRect();
+    const x0 = Math.max(0, r.left), y0 = Math.max(0, r.top), x1 = Math.min(W, r.right), y1 = Math.min(H, r.bottom);
+    if (x1 - x0 < 4 || y1 - y0 < 4 || getComputedStyle(e).visibility !== 'visible') continue;
+    if (!holds(e, deepHit((x0 + x1) / 2, (y0 + y1) / 2))) continue;
+    out.push([x0, y0, x1 - x0, y1 - y0, 'ignore:' + e.tagName.toLowerCase()]);
+  }
   return out;
 }
 """
 
 
-def is_text(tag):
-    """A box of text no click is meant for (EXTRACT's `text:` tag), framed or not."""
-    return tag.removeprefix("frame:").startswith("text:")
+def kind(tag):
+    """`target`, `text` (no click meant for it) or `ignore` (pixels the DOM
+    cannot label), from EXTRACT's tag, framed or not."""
+    k = tag.removeprefix("frame:").split(":", 1)[0]
+    return k if k in ("text", "ignore") else "target"
 
 
 # Shown instead of the page to a client the site takes for a bot. The site
@@ -394,16 +406,14 @@ def run(urls_file, out):
                     break
                 with open(os.path.join(out, name + ".png"), "wb") as f:
                     f.write(png)
-                text = [b for b in boxes if is_text(b[4])]
-                boxes = [b for b in boxes if not is_text(b[4])]
                 # Targets only in .truth, so detscore and every older corpus
-                # read as before; the text lines beside it (§13.7 A1).
-                with open(os.path.join(out, name + ".truth"), "w") as f:
-                    f.write(f"# web {final}\n" + truth_lines(boxes))
-                with open(os.path.join(out, name + ".text"), "w") as f:
-                    f.write(f"# web {final}\n" + truth_lines(text))
-                log(out, "OK", url, final, f"{vp[0]}x{vp[1]}", "dark" if dark else "light", "scrolled" if scroll else "top", name, len(boxes))
-                print(f"ok    {name}: {len(boxes)} boxes, {len(text)} text")
+                # read as before; text and ignore regions beside it (§13.7).
+                by = {k: [b for b in boxes if kind(b[4]) == k] for k in ("target", "text", "ignore")}
+                for k, ext in (("target", ".truth"), ("text", ".text"), ("ignore", ".ignore")):
+                    with open(os.path.join(out, name + ext), "w") as f:
+                        f.write(f"# web {final}\n" + truth_lines(by[k]))
+                log(out, "OK", url, final, f"{vp[0]}x{vp[1]}", "dark" if dark else "light", "scrolled" if scroll else "top", name, len(by["target"]))
+                print(f"ok    {name}: {len(by['target'])} boxes, {len(by['text'])} text, {len(by['ignore'])} ignore")
             time.sleep(2)  # one page at a time, and not hammering anyone
         browser.close()
 
@@ -429,6 +439,9 @@ FIXTURE = """<!doctype html><body style="margin:0;font:16px sans-serif">
   <a id=wrap href="#">sign in or set up</a></p>
 <h2 id=twin style="position:absolute;left:10px;top:420px;margin:0;font:16px sans-serif;color:#00e;text-decoration:underline">same look</h2>
 <a id=twinlink href="#" style="position:absolute;left:10px;top:460px;font:16px sans-serif">same look</a>
+<canvas width=100 height=50 style="position:absolute;left:300px;top:500px"></canvas>
+<canvas width=100 height=50 style="position:absolute;left:420px;top:500px"></canvas>
+<div style="position:absolute;left:410px;top:490px;width:120px;height:70px;background:#fff"></div>
 <iframe style="position:absolute;left:500px;top:400px;width:200px;height:100px;border:0"
   srcdoc="<body style='margin:0'><button style='margin:10px;width:80px;height:30px'>in frame</button></body>"></iframe>
 </body>"""
@@ -443,8 +456,9 @@ def selftest():
         page.set_content(FIXTURE)
         page.wait_for_timeout(300)
         every = extract(page)
-        boxes = [b for b in every if not is_text(b[4])]
-        text = [b for b in every if is_text(b[4])]
+        boxes = [b for b in every if kind(b[4]) == "target"]
+        text = [b for b in every if kind(b[4]) == "text"]
+        ignore = sorted((round(b[0]), round(b[1]), b[4]) for b in every if kind(b[4]) == "ignore")
         twin = page.evaluate("[...document.querySelectorAll('#twin, #twinlink')]"
                              ".map(e => { const r = document.createRange(); r.selectNodeContents(e);"
                              " const b = r.getBoundingClientRect(); return [b.left, b.top]; })")
@@ -475,6 +489,8 @@ def selftest():
     assert tags.get(heading) == "text:h2", f"heading not boxed as text: {sorted(tags)}"
     assert link in got and link not in tags, (link, sorted(tags))
     assert any(t == "text:p" and abs(y - min(line[1] for line in lines)) < 2 for (_x, y), t in tags.items()), sorted(tags.items())
+    # A canvas is a hole in the labels; one drawn over is not on screen.
+    assert ignore == [(300, 500, "ignore:canvas")], ignore
     tb = [b[:4] for b in boxes]
     for x, y, w, h, t in text:
         assert not any(x < bx + bw and bx < x + w and y < by + bh and by < y + h for bx, by, bw, bh in tb), (t, x, y)
