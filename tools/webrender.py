@@ -109,9 +109,52 @@ EXTRACT = r"""
       out.push([x0, y0, x1 - x0, y1 - y0, tag]);
     }
   }
+  // Text no click is meant for, boxed line by line as `text:<tag>`: a
+  // heading styled like a link is only absent from the targets, and the
+  // model learned to box it (plan.md §13.7 A1). A text node inside a target
+  // is the target's own label. Neighbouring pieces of one line (a <b> in a
+  // sentence) are joined, but never across a target.
+  const targets = out.map(b => [b[0], b[1], b[0] + b[2], b[1] + b[3]]);
+  const meets = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+  const inTarget = n => { for (let a = up(n); a; a = up(a)) if (picked.has(a)) return true; return false; };
+  const lines = [];
+  const texts = root => {
+    const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n = tw.nextNode(); n; n = tw.nextNode()) {
+      const p = n.parentElement;
+      if (!p || !n.data.trim() || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|OPTION|TEXTAREA)$/.test(p.tagName) || inTarget(n)) continue;
+      const s = getComputedStyle(p);
+      if (s.visibility !== 'visible' || +s.opacity < 0.1) continue;
+      const rg = document.createRange();
+      rg.selectNodeContents(n);
+      for (const r of rg.getClientRects()) {
+        const b = [Math.max(0, r.left), Math.max(0, r.top), Math.min(W, r.right), Math.min(H, r.bottom)];
+        if (b[2] - b[0] < 4 || b[3] - b[1] < 4) continue;
+        if (!holds(p, deepHit((b[0] + b[2]) / 2, (b[1] + b[3]) / 2))) continue;
+        const last = lines[lines.length - 1];
+        const joined = last && [Math.min(last[0], b[0]), Math.min(last[1], b[1]), Math.max(last[2], b[2]), Math.max(last[3], b[3])];
+        if (last && Math.abs(last[1] - b[1]) < 4 && b[0] - last[2] < 8 && b[0] >= last[0]
+            && !targets.some(t => meets(t, joined))) {
+          lines[lines.length - 1] = [...joined, last[4]];
+        } else {
+          lines.push([...b, 'text:' + p.tagName.toLowerCase()]);
+        }
+      }
+    }
+    for (const e of root.querySelectorAll('*')) if (e.shadowRoot) texts(e.shadowRoot);
+  };
+  texts(document);
+  for (const [x0, y0, x1, y1, tag] of lines) {
+    if (!targets.some(t => meets(t, [x0, y0, x1, y1]))) out.push([x0, y0, x1 - x0, y1 - y0, tag]);
+  }
   return out;
 }
 """
+
+
+def is_text(tag):
+    """A box of text no click is meant for (EXTRACT's `text:` tag), framed or not."""
+    return tag.removeprefix("frame:").startswith("text:")
 
 
 # Shown instead of the page to a client the site takes for a bot. The site
@@ -351,10 +394,16 @@ def run(urls_file, out):
                     break
                 with open(os.path.join(out, name + ".png"), "wb") as f:
                     f.write(png)
+                text = [b for b in boxes if is_text(b[4])]
+                boxes = [b for b in boxes if not is_text(b[4])]
+                # Targets only in .truth, so detscore and every older corpus
+                # read as before; the text lines beside it (§13.7 A1).
                 with open(os.path.join(out, name + ".truth"), "w") as f:
                     f.write(f"# web {final}\n" + truth_lines(boxes))
+                with open(os.path.join(out, name + ".text"), "w") as f:
+                    f.write(f"# web {final}\n" + truth_lines(text))
                 log(out, "OK", url, final, f"{vp[0]}x{vp[1]}", "dark" if dark else "light", "scrolled" if scroll else "top", name, len(boxes))
-                print(f"ok    {name}: {len(boxes)} boxes")
+                print(f"ok    {name}: {len(boxes)} boxes, {len(text)} text")
             time.sleep(2)  # one page at a time, and not hammering anyone
         browser.close()
 
@@ -378,6 +427,8 @@ FIXTURE = """<!doctype html><body style="margin:0;font:16px sans-serif">
   .innerHTML='<button style="width:90px;height:30px">in shadow</button>'</script>
 <p style="position:absolute;left:500px;top:150px;width:160px;margin:0;line-height:40px">filler text
   <a id=wrap href="#">sign in or set up</a></p>
+<h2 id=twin style="position:absolute;left:10px;top:420px;margin:0;font:16px sans-serif;color:#00e;text-decoration:underline">same look</h2>
+<a id=twinlink href="#" style="position:absolute;left:10px;top:460px;font:16px sans-serif">same look</a>
 <iframe style="position:absolute;left:500px;top:400px;width:200px;height:100px;border:0"
   srcdoc="<body style='margin:0'><button style='margin:10px;width:80px;height:30px'>in frame</button></body>"></iframe>
 </body>"""
@@ -391,7 +442,12 @@ def selftest():
         page = browser.new_page(viewport={"width": 800, "height": 600})
         page.set_content(FIXTURE)
         page.wait_for_timeout(300)
-        boxes = extract(page)
+        every = extract(page)
+        boxes = [b for b in every if not is_text(b[4])]
+        text = [b for b in every if is_text(b[4])]
+        twin = page.evaluate("[...document.querySelectorAll('#twin, #twinlink')]"
+                             ".map(e => { const r = document.createRange(); r.selectNodeContents(e);"
+                             " const b = r.getBoundingClientRect(); return [b.left, b.top]; })")
         frags = page.evaluate("[...document.getElementById('wrap').getClientRects()]"
                               ".map(r => [r.left, r.top, r.width, r.height])")
         browser.close()
@@ -408,9 +464,20 @@ def selftest():
     # covered or off-screen buttons, nor plain text. The shadow-DOM and
     # iframe buttons are where consent dialogs and web components live.
     # A focusable banner gives way to the buttons inside it.
-    want = [(10, 10), (10, 50), (10, 100), (20, 310), (120, 310), (300, 10), (500, 300), (510, 410)]
+    want = [(10, 10), (10, 50), (10, 100), (20, 310), (120, 310), (300, 10), (500, 300), (510, 410), (10, 460)]
     want = sorted(want + [tuple(line[:2]) for line in lines])
     assert got == want, f"boxed {got}, want {want}"
+    # Text is boxed as text, never where a target is: a heading that looks
+    # exactly like the link below it is the lesson the model lacked (§13.7).
+    # The wrapped link's line keeps "filler text" as text beside it.
+    heading, link = [tuple(round(v) for v in t) for t in twin]
+    tags = {(round(x), round(y)): t for x, y, _w, _h, t in text}
+    assert tags.get(heading) == "text:h2", f"heading not boxed as text: {sorted(tags)}"
+    assert link in got and link not in tags, (link, sorted(tags))
+    assert any(t == "text:p" and abs(y - min(line[1] for line in lines)) < 2 for (_x, y), t in tags.items()), sorted(tags.items())
+    tb = [b[:4] for b in boxes]
+    for x, y, w, h, t in text:
+        assert not any(x < bx + bw and bx < x + w and y < by + bh and by < y + h for bx, by, bw, bh in tb), (t, x, y)
     # A bot wall drawn inside an iframe is still a bot wall.
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
