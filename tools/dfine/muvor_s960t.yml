@@ -1,0 +1,12 @@
+# muvor_s960 with a second class, `text` (id 1): lines no click is meant
+# for, named instead of left as background (plan.md §13.7 A3). Train on a
+# detcoco output of web5 or later (webrender writes the .text files); the
+# inference rule — a box is a target only where its target score beats its
+# text score — is in owndet.rs and detpredict.py.
+__include__: [
+  'muvor_s960.yml',
+]
+
+output_dir: ./output/muvor_s960t
+
+num_classes: 2

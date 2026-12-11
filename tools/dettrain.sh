@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Train the own detector (plan.md §13.3 phase 2): D-FINE-S, or -M for a
-# muvor_m* config, one class, from
+# muvor_m* config, one class (two for muvor_s960t), from
 # COCO-only weights — never the Objects365 ones (§13.5).
 #
 #   [CONFIG=muvor_s960] bash tools/dettrain.sh [COCO_DIR] [extra train.py args...]
