@@ -68,8 +68,12 @@ EXTRACT = r"""
   const walk = root => { for (const e of root.querySelectorAll('*')) { all.push(e); if (e.shadowRoot) walk(e.shadowRoot); } };
   walk(document);
   const picked = new Set();
+  // A click listener of its own (mark_listeners) makes a target, unless the
+  // element is a page-sized delegate (React listens on its root).
+  const listened = e => e.hasAttribute('data-muvor-click') && !/^(HTML|BODY)$/.test(e.tagName)
+    && (r => r.width * r.height < W * H / 2)(e.getBoundingClientRect());
   for (const e of all) {
-    if (e.matches(SEL) || (pointer(e) && !pointer(up(e)))) picked.add(e);
+    if (e.matches(SEL) || (pointer(e) && !pointer(up(e))) || listened(e)) picked.add(e);
   }
   const deepHit = (x, y) => {
     let h = document.elementFromPoint(x, y);
@@ -186,6 +190,33 @@ def bot_wall(text):
 def is_bot_wall(page):
     """A bot wall in the page or in any frame on it (captcha pages use one)."""
     return any(bot_wall(f.evaluate("() => document.body ? document.body.innerText.slice(0, 20000) : ''")) for f in page.frames)
+
+
+CLICKS = ("click", "mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "touchend")
+
+
+def mark_listeners(page):
+    """Tag every element with a click listener of its own `data-muvor-click`.
+
+    `cursor` is inherited: a row a framework makes clickable passes `pointer`
+    to the buttons in it, so the cursor rule boxes the row and none of them
+    (sportybet's odds, 92 boxes on one val screen, §13.7 B). Only the browser
+    knows which element listens; EXTRACT reads the tag. Main frame only.
+    """
+    cdp = page.context.new_cdp_session(page)
+    try:
+        cdp.send("DOM.getDocument", {"depth": 0})
+        doc = cdp.send("Runtime.evaluate", {"expression": "document"})["result"]["objectId"]
+        found = cdp.send("DOMDebugger.getEventListeners", {"objectId": doc, "depth": -1, "pierce": True})
+        ids = {ls["backendNodeId"] for ls in found["listeners"] if ls["type"] in CLICKS and "backendNodeId" in ls}
+        for i in ids:
+            obj = cdp.send("DOM.resolveNode", {"backendNodeId": i})["object"]["objectId"]
+            cdp.send("Runtime.callFunctionOn", {
+                "objectId": obj,
+                "functionDeclaration": "function () { if (this.nodeType === 1) this.setAttribute('data-muvor-click', '') }",
+            })
+    finally:
+        cdp.detach()
 
 
 def extract(page):
@@ -356,7 +387,9 @@ def shoot(browser, url, viewport, dark, scroll):
             page.wait_for_timeout(700)
         if is_bot_wall(page):
             return page.url, None, None
-        return page.url, page.screenshot(), extract(page)
+        png = page.screenshot()
+        mark_listeners(page)
+        return page.url, png, extract(page)
     finally:
         ctx.close()
 
@@ -439,6 +472,11 @@ FIXTURE = """<!doctype html><body style="margin:0;font:16px sans-serif">
   <a id=wrap href="#">sign in or set up</a></p>
 <h2 id=twin style="position:absolute;left:10px;top:420px;margin:0;font:16px sans-serif;color:#00e;text-decoration:underline">same look</h2>
 <a id=twinlink href="#" style="position:absolute;left:10px;top:460px;font:16px sans-serif">same look</a>
+<div id=row style="position:absolute;left:600px;top:500px;width:190px;height:40px;cursor:pointer">
+  <span id=odds style="position:absolute;left:100px;top:5px;width:60px;height:30px">2.30</span></div>
+<div id=delegate style="position:absolute;left:0;top:0;width:800px;height:600px;pointer-events:none"></div>
+<script>document.getElementById('odds').addEventListener('click', () => {});
+  document.getElementById('delegate').addEventListener('click', () => {})</script>
 <canvas width=100 height=50 style="position:absolute;left:300px;top:500px"></canvas>
 <canvas width=100 height=50 style="position:absolute;left:420px;top:500px"></canvas>
 <div style="position:absolute;left:410px;top:490px;width:120px;height:70px;background:#fff"></div>
@@ -455,6 +493,7 @@ def selftest():
         page = browser.new_page(viewport={"width": 800, "height": 600})
         page.set_content(FIXTURE)
         page.wait_for_timeout(300)
+        mark_listeners(page)
         every = extract(page)
         boxes = [b for b in every if kind(b[4]) == "target"]
         text = [b for b in every if kind(b[4]) == "text"]
@@ -478,7 +517,7 @@ def selftest():
     # covered or off-screen buttons, nor plain text. The shadow-DOM and
     # iframe buttons are where consent dialogs and web components live.
     # A focusable banner gives way to the buttons inside it.
-    want = [(10, 10), (10, 50), (10, 100), (20, 310), (120, 310), (300, 10), (500, 300), (510, 410), (10, 460)]
+    want = [(10, 10), (10, 50), (10, 100), (20, 310), (120, 310), (300, 10), (500, 300), (510, 410), (10, 460), (700, 505)]
     want = sorted(want + [tuple(line[:2]) for line in lines])
     assert got == want, f"boxed {got}, want {want}"
     # Text is boxed as text, never where a target is: a heading that looks
