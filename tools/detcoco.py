@@ -33,19 +33,10 @@ import argparse
 import hashlib
 import json
 import os
-import re
 import struct
 import sys
 
-from detscore import read_boxes
-
-WEB_NAME = re.compile(r"^(?P<host>.+)-[0-9a-f]{8}-\d+s?$")
-
-
-def site(name):
-    m = WEB_NAME.match(name)
-    host = m.group("host") if m else name
-    return host[4:] if host.startswith("www.") else host
+from detscore import read_boxes, site  # noqa: F401  (site: detcoco.site in tests)
 
 
 def is_val(s, pct):

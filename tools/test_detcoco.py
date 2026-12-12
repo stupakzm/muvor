@@ -31,6 +31,10 @@ def shot(d, name, n, w=32, h=16):
 # Every shot of one host is one site, scrolled or not, www. or not.
 assert detcoco.site("www.rust-lang.org-f9152345-1920") == "rust-lang.org"
 assert detcoco.site("rust-lang.org-0badc0de-1600s") == "rust-lang.org"
+# A dark-scheme shot (`d`) is its site's too: read as its own site, the
+# dark shot of a val site could land in train.
+assert detcoco.site("www.rust-lang.org-f9152345-1366d") == "rust-lang.org"
+assert detcoco.site("rust-lang.org-0badc0de-1920ds") == "rust-lang.org"
 # A desktop shot is its own app.
 assert detcoco.site("baobab") == "baobab"
 

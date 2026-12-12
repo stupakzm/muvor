@@ -68,4 +68,14 @@ try:
 except FileNotFoundError:
     pass
 
+# The site mean weighs a site once, however many screens or boxes it has:
+# a big all-wrong site no longer swamps two clean ones.
+from detscore import site_mean  # noqa: E402
+
+rows = [("a.test-00000000-1920", 9, 10), ("b.test-00000000-1920", 9, 10),
+        ("c.test-00000000-1920", 0, 30), ("c.test-00000000-1366d", 0, 30)]
+mean, n = site_mean(rows)
+assert n == 3 and abs(mean - 0.6) < 1e-9, (mean, n)
+assert site_mean([("x", 0, 0)]) == (0.0, 0)
+
 print("detscore: ok")

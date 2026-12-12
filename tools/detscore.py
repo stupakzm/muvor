@@ -23,7 +23,31 @@ since 2026-12-10 (plan.md).
 """
 
 import os
+import re
 import sys
+
+WEB_NAME = re.compile(r"^(?P<host>.+)-[0-9a-f]{8}-\d+d?s?$")
+
+
+def site(name):
+    """The site a screen belongs to: a web shot's host without `www.`
+    (webrender names them `<host>-<8 hex>-<size>[d][s]`); any other name is
+    an app, its own site."""
+    m = WEB_NAME.match(name)
+    host = m.group("host") if m else name
+    return host[4:] if host.startswith("www.") else host
+
+
+def site_mean(per_screen):
+    """Mean over sites of each site's on-tgt, from (name, on-target, kept)
+    per screen: one site with many screens or many boxes (im-apps.net's XML
+    page was 11% of val's wrong boxes) weighs as one site."""
+    by = {}
+    for name, o, k in per_screen:
+        so, sk = by.get(site(name), (0, 0))
+        by[site(name)] = (so + o, sk + k)
+    ratios = [o / k for o, k in by.values() if k]
+    return (sum(ratios) / len(ratios) if ratios else 0.0), len(ratios)
 
 
 def read_boxes(path, fields):
@@ -94,6 +118,7 @@ def ratio(a, b):
 
 def cmd_score(truth_dir, pred_dir, min_conf):
     rows, T, K, M, I, O = [], 0, 0, 0, 0.0, 0
+    per_screen = []
     for name in screens(truth_dir):
         truth = read_boxes(os.path.join(truth_dir, name + ".truth"), 4)
         # A missing answer is an error, not a zero: a detector that crashed
@@ -103,9 +128,12 @@ def cmd_score(truth_dir, pred_dir, min_conf):
         m, o = len(ious), on_target(truth, preds, min_conf)
         rows.append(f"{name:<32} {t:5} {k:5} {m:5}  {ratio(m, t)}  {ratio(m, k)}  {ratio(sum(ious), m)}  {ratio(o, k)}")
         T, K, M, I, O = T + t, K + k, M + m, I + sum(ious), O + o
+        per_screen.append((name, o, k))
     print(f"min conf {min_conf}")
     print(f"{'screen':<32} {'tgt':>5} {'box':>5} {'hit':>5}  recall precis  IoU    on-tgt")
     print("\n".join(rows))
+    mean, n = site_mean(per_screen)
+    print(f"{'SITE MEAN on-tgt':<32} {mean:.3f} over {n} sites")
     print(f"{'ALL':<32} {T:5} {K:5} {M:5}  {ratio(M, T)}  {ratio(M, K)}  {ratio(I, M)}  {ratio(O, K)}")
 
 
