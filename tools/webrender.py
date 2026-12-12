@@ -55,7 +55,9 @@ VIEWPORTS = ((1920, 1048), (1366, 705), (1280, 960), (1600, 860))
 # frameworks make, which no tag or role declares.
 EXTRACT = r"""
 () => {
-  const SEL = 'a[href], button, input:not([type=hidden]), select, textarea, summary, label[for],'
+  // Any element with an href is a link: web components carry it on their
+  // own tags (IBM's c4d-text-cta), which `a[href]` never matched.
+  const SEL = '[href], button, input:not([type=hidden]), select, textarea, summary, label[for],'
     + ' [role=button], [role=link], [role=tab], [role=checkbox], [role=radio], [role=switch],'
     + ' [role=menuitem], [role=option], [role=combobox], [role=textbox], [role=searchbox],'
     + ' [role=slider], [onclick], [tabindex]:not([tabindex="-1"]), [contenteditable=true]';
@@ -84,7 +86,7 @@ EXTRACT = r"""
   // A link or button around other targets is ONE target (a card). Anything
   // weaker that holds targets — a focusable banner, a clickable row — is a
   // container: its targets are boxed and it is not.
-  const STRONG = 'a[href], button, summary, label[for], input, select, textarea, [role=button], [role=link]';
+  const STRONG = '[href], button, summary, label[for], input, select, textarea, [role=button], [role=link]';
   const holder = new Set(), underStrong = new Set();
   for (const e of picked) {
     for (let a = up(e); a; a = up(a)) {
@@ -102,7 +104,14 @@ EXTRACT = r"""
     // can be blank space beside a short last line: box each line whose
     // centre takes the click. Every line is clickable, and boxing only one
     // taught the model that the others are not (plan.md §13, precision).
-    const rects = e.getClientRects().length > 1 ? [...e.getClientRects()] : [e.getBoundingClientRect()];
+    // `display: contents` draws no box of its own (netangels's logo link):
+    // its children's boxes are where it is clicked.
+    const own = e => { const r = [...e.getClientRects()]; return r.length ? r : [...e.children].flatMap(own); };
+    const parts = own(e);
+    const rects = parts.length > 1 && e.getClientRects().length > 1 ? parts
+      : parts.length ? [parts.reduce((a, r) => new DOMRect(Math.min(a.left, r.left), Math.min(a.top, r.top),
+          Math.max(a.right, r.right) - Math.min(a.left, r.left), Math.max(a.bottom, r.bottom) - Math.min(a.top, r.top)))]
+      : [e.getBoundingClientRect()];
     const tag = e.tagName.toLowerCase() + (e.getAttribute('role') ? ':' + e.getAttribute('role') : '');
     for (const r of rects) {
       const x0 = Math.max(0, r.left), y0 = Math.max(0, r.top);
@@ -497,6 +506,8 @@ FIXTURE = """<!doctype html><body style="margin:0;font:16px sans-serif">
 <div id=delegate style="position:absolute;left:0;top:0;width:800px;height:600px;pointer-events:none"></div>
 <script>document.getElementById('odds').addEventListener('click', () => {});
   document.getElementById('delegate').addEventListener('click', () => {})</script>
+<a href="#" style="display:contents"><span style="position:absolute;left:200px;top:540px;width:40px;height:30px;display:block"></span></a>
+<c4d-cta href="#" style="position:absolute;left:250px;top:540px;width:40px;height:30px;display:block"></c4d-cta>
 <canvas width=100 height=50 style="position:absolute;left:300px;top:500px"></canvas>
 <canvas width=100 height=50 style="position:absolute;left:420px;top:500px"></canvas>
 <div style="position:absolute;left:410px;top:490px;width:120px;height:70px;background:#fff"></div>
@@ -537,7 +548,7 @@ def selftest():
     # covered or off-screen buttons, nor plain text. The shadow-DOM and
     # iframe buttons are where consent dialogs and web components live.
     # A focusable banner gives way to the buttons inside it.
-    want = [(10, 10), (10, 50), (10, 100), (20, 310), (120, 310), (300, 10), (500, 300), (510, 410), (10, 460), (700, 505)]
+    want = [(10, 10), (10, 50), (10, 100), (20, 310), (120, 310), (300, 10), (500, 300), (510, 410), (10, 460), (700, 505), (200, 540), (250, 540)]
     want = sorted(want + [tuple(line[:2]) for line in lines])
     assert got == want, f"boxed {got}, want {want}"
     # Text is boxed as text, never where a target is: a heading that looks
