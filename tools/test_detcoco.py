@@ -84,7 +84,7 @@ with tempfile.TemporaryDirectory() as d:
     beside("a.example-00000000-1920", ".ignore", ["0 0 10 10  # web ignore:canvas"])  # 1%
     shot(d, "b.example-00000000-1920", 3, 100, 100)
     beside("b.example-00000000-1920", ".ignore", ["0 0 50 50  # web ignore:video"])  # 25%
-    out, dropped, ignored = detcoco.convert([d], 0, 3)
+    out, dropped, ignored = detcoco.convert([d], 0, 3, text=True)
     assert (dropped, ignored) == (0, 1), (dropped, ignored)
     tr = out["train"]
     assert [i["site"] for i in tr["images"]] == ["a.example"], tr["images"]
@@ -93,5 +93,8 @@ with tempfile.TemporaryDirectory() as d:
     assert [c["name"] for c in tr["categories"]] == ["target", "text"]
     _, _, ignored = detcoco.convert([d], 0, 3, max_ignore=0.3)
     assert ignored == 0
+    # Without text=True (a one-class model) the .text lines stay out.
+    plain, _, _ = detcoco.convert([d], 0, 3)
+    assert {a["category_id"] for a in plain["train"]["annotations"]} == {0}
 
 print("detcoco: ok")

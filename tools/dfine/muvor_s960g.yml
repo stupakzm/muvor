@@ -1,0 +1,8 @@
+# muvor_s960 (one class) on web6 + desktop + gtk1 (plan.md §13.7, after
+# the 12-12 error review): the label fixes and the GTK windows, without
+# the text class that broke triple-click. Its own output dir.
+__include__: [
+  'muvor_s960.yml',
+]
+
+output_dir: ./output/muvor_s960g

@@ -21,8 +21,8 @@ Shots with fewer than `--min-boxes` boxes are dropped and counted: the Tranco
 run renders dead and infra domains as near-blank pages, which would train
 "nothing here" on pages that merely failed.
 
-A `<name>.text` beside the `.truth` (webrender since §13.7 A1) adds its lines
-as class `text` (id 1): text no click is meant for, named rather than left
+With `--text`, a `<name>.text` beside the `.truth` (webrender since §13.7 A1)
+adds its lines as class `text` (id 1): text no click is meant for, named rather than left
 as background. A `<name>.ignore` lists pixels the DOM cannot label (canvas,
 video); a shot they cover more than `--max-ignore` of is dropped, since
 D-FINE has no ignore flag. They are rare (2 of the first 93 web5 shots), so
@@ -57,7 +57,7 @@ def beside(src, name, ext):
     return read_boxes(path, 4) if os.path.exists(path) else []
 
 
-def convert(srcs, val_pct, min_boxes, max_ignore=0.1):
+def convert(srcs, val_pct, min_boxes, max_ignore=0.1, text=False):
     sets = {"train": [], "val": []}
     dropped = ignored = 0
     for src in srcs:
@@ -75,7 +75,9 @@ def convert(srcs, val_pct, min_boxes, max_ignore=0.1):
                 ignored += 1
                 continue
             s = site(name)
-            labelled = [(b, 0) for b in boxes] + [(b, 1) for b in beside(src, name, ".text")]
+            # Off for a one-class model: s960t's text class taught that a
+            # paragraph is not a target, and triple-click needs it (12-12).
+            labelled = [(b, 0) for b in boxes] + ([(b, 1) for b in beside(src, name, ".text")] if text else [])
             sets["val" if is_val(s, val_pct) else "train"].append((png, w, h, labelled, s))
     out = {}
     for split, shots in sets.items():
@@ -111,8 +113,9 @@ def main(argv):
     ap.add_argument("--val-pct", type=int, default=10)
     ap.add_argument("--min-boxes", type=int, default=3)
     ap.add_argument("--max-ignore", type=float, default=0.1)
+    ap.add_argument("--text", action="store_true", help="add .text lines as class 1")
     a = ap.parse_args(argv)
-    out, dropped, ignored = convert(a.src, a.val_pct, a.min_boxes, a.max_ignore)
+    out, dropped, ignored = convert(a.src, a.val_pct, a.min_boxes, a.max_ignore, a.text)
     os.makedirs(a.out, exist_ok=True)
     for split, coco in out.items():
         with open(os.path.join(a.out, split + ".json"), "w") as f:
