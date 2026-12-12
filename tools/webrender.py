@@ -161,6 +161,26 @@ EXTRACT = r"""
     if (!holds(e, deepHit((x0 + x1) / 2, (y0 + y1) / 2))) continue;
     out.push([x0, y0, x1 - x0, y1 - y0, 'ignore:' + e.tagName.toLowerCase()]);
   }
+  // A page under an invisible backdrop (a cookie dialog's full-screen
+  // wrapper with no dimming) takes no clicks, and nothing in its pixels says
+  // so: its links are unlabelled correctly and unlearnably (INPS's nav, the
+  // 12-12 review). A visibly dimmed page is learnable and stays.
+  const big = e => (r => r.width * r.height >= 0.6 * W * H)(e.getBoundingClientRect());
+  const alpha = c => { const m = c.match(/rgba?\(([^)]*)\)/); if (!m) return 0; const v = m[1].split(/[ ,\/]+/).filter(Boolean); return v.length > 3 ? +v[3] : 1; };
+  const covers = e => { const s = getComputedStyle(e); return (s.position === 'fixed' || s.position === 'absolute') && big(e); };
+  const dims = e => { const s = getComputedStyle(e); return +s.opacity >= 0.1 && s.visibility === 'visible' && (alpha(s.backgroundColor) >= 0.2 || s.backgroundImage !== 'none' || s.backdropFilter !== 'none'); };
+  const dimmed = all.some(e => covers(e) && dims(e));
+  const catchers = new Set();
+  for (const fx of [0.1, 0.3, 0.5, 0.7, 0.9]) for (const fy of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+    for (let h = deepHit(W * fx, H * fy); h; h = up(h)) {
+      if (covers(h)) { if (!dims(h)) catchers.add(h); break; }
+    }
+  }
+  if (!dimmed) for (const e of catchers) {
+    const r = e.getBoundingClientRect();
+    const x0 = Math.max(0, r.left), y0 = Math.max(0, r.top), x1 = Math.min(W, r.right), y1 = Math.min(H, r.bottom);
+    out.push([x0, y0, x1 - x0, y1 - y0, 'ignore:backdrop']);
+  }
   return out;
 }
 """
@@ -533,6 +553,24 @@ def selftest():
     tb = [b[:4] for b in boxes]
     for x, y, w, h, t in text:
         assert not any(x < bx + bw and bx < x + w and y < by + bh and by < y + h for bx, by, bw, bh in tb), (t, x, y)
+    # A dialog over an invisible full-screen backdrop: the page under it is
+    # an ignore region. Under a visibly dimmed one it is not, and a page
+    # with no dialog has none.
+    backdrop = ("<p>news</p><a href='#'>a link</a>"
+                "<div style='position:fixed;inset:0;background:{}'>"
+                "<div style='margin:200px auto;width:300px;background:#fff'><button>Accept</button></div></div>")
+    with sync_playwright() as p:
+        browser = p.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
+        page = browser.new_page(viewport={"width": 800, "height": 600})
+        got = {}
+        for name, html in (("clear", backdrop.format("transparent")), ("dim", backdrop.format("rgba(0,0,0,.5)")),
+                           ("none", "<p>news</p><a href='#'>a link</a>")):
+            page.set_content(html)
+            page.wait_for_timeout(200)
+            got[name] = [b[4] for b in extract(page) if kind(b[4]) == "ignore"]
+        browser.close()
+    assert got == {"clear": ["ignore:backdrop"], "dim": [], "none": []}, got
+
     # A bot wall drawn inside an iframe is still a bot wall.
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
