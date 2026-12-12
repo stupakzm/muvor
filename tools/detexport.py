@@ -67,10 +67,10 @@ def check(onnx_path, img_dir, pred_dir):
         x = np.asarray(im.resize((w, h), Image.BILINEAR), dtype=np.float32) / 255.0
         x = x.transpose(2, 0, 1)[None]
         t0 = time.perf_counter()
-        _, boxes, scores = s.run(None, {"images": x, "orig_target_sizes": np.array([im.size], dtype=np.int64)})
+        labels, boxes, scores = s.run(None, {"images": x, "orig_target_sizes": np.array([im.size], dtype=np.int64)})
         times.append(time.perf_counter() - t0)
         with open(os.path.join(pred_dir, name + ".boxes"), "w") as f:
-            for b in detpredict.to_boxes(boxes[0].tolist(), scores[0].tolist()):
+            for b in detpredict.to_boxes(boxes[0].tolist(), scores[0].tolist(), labels[0].tolist()):
                 f.write("%d %d %d %d %.3f\n" % b)
     print(f"{len(names)} screens -> {pred_dir} on {s.get_providers()[0]}")
     kept = sorted(times[1:])
