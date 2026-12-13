@@ -112,7 +112,10 @@ EXTRACT = r"""
       : parts.length ? [parts.reduce((a, r) => new DOMRect(Math.min(a.left, r.left), Math.min(a.top, r.top),
           Math.max(a.right, r.right) - Math.min(a.left, r.left), Math.max(a.bottom, r.bottom) - Math.min(a.top, r.top)))]
       : [e.getBoundingClientRect()];
-    const tag = e.tagName.toLowerCase() + (e.getAttribute('role') ? ':' + e.getAttribute('role') : '');
+    // An input without a role says its type: a radio and a checkbox are
+    // the same 13 px `input` otherwise (PHASE 5 counts them).
+    const sub = e.getAttribute('role') || (e.tagName === 'INPUT' ? e.type : '');
+    const tag = e.tagName.toLowerCase() + (sub ? ':' + sub : '');
     for (const r of rects) {
       const x0 = Math.max(0, r.left), y0 = Math.max(0, r.top);
       const x1 = Math.min(W, r.right), y1 = Math.min(H, r.bottom);
@@ -581,6 +584,18 @@ def selftest():
             got[name] = [b[4] for b in extract(page) if kind(b[4]) == "ignore"]
         browser.close()
     assert got == {"clear": ["ignore:backdrop"], "dim": [], "none": []}, got
+
+    # An input says what kind it is: a radio and a checkbox are both a
+    # 13 px `input` otherwise, and PHASE 5 needs to count radios. A role
+    # still wins, as on every other tag.
+    with sync_playwright() as p:
+        browser = p.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
+        page = browser.new_page()
+        page.set_content("<input type=radio><input type=checkbox><input><input type=checkbox role=switch>")
+        page.wait_for_timeout(200)
+        tags = sorted(b[4] for b in extract(page))
+        browser.close()
+    assert tags == ["input:checkbox", "input:radio", "input:switch", "input:text"], tags
 
     # A bot wall drawn inside an iframe is still a bot wall.
     with sync_playwright() as p:
