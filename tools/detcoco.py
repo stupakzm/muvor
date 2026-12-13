@@ -27,6 +27,12 @@ as background. A `<name>.ignore` lists pixels the DOM cannot label (canvas,
 video); a shot they cover more than `--max-ignore` of is dropped, since
 D-FINE has no ignore flag. They are rare (2 of the first 93 web5 shots), so
 a dropped shot costs less than a copy of every image with them blanked.
+
+`--repeat-small N` lists a train shot N times when it has a target whose
+longer side is <= 16 px (detscore's smallest size bucket): checkboxes and
+radios are 0.5 a shot, and s960g learned to be unsure of them (plan.md
+PHASE 5). D-FINE has no per-box weight, so the shot is what repeats. Val
+is never repeated.
 """
 
 import argparse
@@ -36,7 +42,7 @@ import os
 import struct
 import sys
 
-from detscore import read_boxes, site  # noqa: F401  (site: detcoco.site in tests)
+from detscore import bucket, read_boxes, site  # noqa: F401  (site: detcoco.site in tests)
 
 
 def is_val(s, pct):
@@ -57,7 +63,7 @@ def beside(src, name, ext):
     return read_boxes(path, 4) if os.path.exists(path) else []
 
 
-def convert(srcs, val_pct, min_boxes, max_ignore=0.1, text=False):
+def convert(srcs, val_pct, min_boxes, max_ignore=0.1, text=False, repeat_small=1):
     sets = {"train": [], "val": []}
     dropped = ignored = 0
     for src in srcs:
@@ -78,7 +84,11 @@ def convert(srcs, val_pct, min_boxes, max_ignore=0.1, text=False):
             # Off for a one-class model: s960t's text class taught that a
             # paragraph is not a target, and triple-click needs it (12-12).
             labelled = [(b, 0) for b in boxes] + ([(b, 1) for b in beside(src, name, ".text")] if text else [])
-            sets["val" if is_val(s, val_pct) else "train"].append((png, w, h, labelled, s))
+            if is_val(s, val_pct):
+                sets["val"].append((png, w, h, labelled, s))
+                continue
+            small = any(bucket(bw, bh) == "<=16" for _x, _y, bw, bh in boxes)
+            sets["train"].extend([(png, w, h, labelled, s)] * (repeat_small if small else 1))
     out = {}
     for split, shots in sets.items():
         images, anns = [], []
@@ -114,15 +124,17 @@ def main(argv):
     ap.add_argument("--min-boxes", type=int, default=3)
     ap.add_argument("--max-ignore", type=float, default=0.1)
     ap.add_argument("--text", action="store_true", help="add .text lines as class 1")
+    ap.add_argument("--repeat-small", type=int, default=1, help="list a train shot with a <=16 px target N times")
     a = ap.parse_args(argv)
-    out, dropped, ignored = convert(a.src, a.val_pct, a.min_boxes, a.max_ignore, a.text)
+    out, dropped, ignored = convert(a.src, a.val_pct, a.min_boxes, a.max_ignore, a.text, a.repeat_small)
     os.makedirs(a.out, exist_ok=True)
     for split, coco in out.items():
         with open(os.path.join(a.out, split + ".json"), "w") as f:
             json.dump(coco, f)
         sites = len({i["site"] for i in coco["images"]})
+        small = sum(1 for a in coco["annotations"] if a["category_id"] == 0 and bucket(*a["bbox"][2:]) == "<=16")
         print(f"{split}: {len(coco['images'])} shots, {sites} sites, "
-              f"{len(coco['annotations'])} boxes")
+              f"{len(coco['annotations'])} boxes, {small / max(len(coco['images']), 1):.2f} targets <=16 px a shot")
     link_split(os.path.join(a.out, "val"), out["val"])
     print(f"dropped: {dropped} shots with < {a.min_boxes} boxes, "
           f"{ignored} with > {a.max_ignore:.0%} unlabellable")

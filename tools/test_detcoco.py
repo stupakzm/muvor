@@ -97,4 +97,37 @@ with tempfile.TemporaryDirectory() as d:
     plain, _, _ = detcoco.convert([d], 0, 3)
     assert {a["category_id"] for a in plain["train"]["annotations"]} == {0}
 
+# PHASE 5: a train shot with a target <= 16 px on its longer side is listed
+# `repeat_small` times, every copy its own image id with its own boxes;
+# other train shots once, and val never repeated. A 60x12 text line is
+# not small; a 14x14 radio is.
+with tempfile.TemporaryDirectory() as d:
+    hosts = [f"h{i}.example" for i in range(50)]
+    v = next(h for h in hosts if detcoco.is_val(h, 50))
+    t1, t2 = [h for h in hosts if not detcoco.is_val(h, 50)][:2]
+
+    def boxes(name, lines):
+        png(os.path.join(d, name + ".png"), 100, 100)
+        with open(os.path.join(d, name + ".truth"), "w") as f:
+            f.write("".join(line + "\n" for line in lines))
+
+    big = ["0 0 40 20", "0 30 40 20"]
+    boxes(f"{t1}-00000000-1920", big + ["50 50 14 14"])
+    boxes(f"{t2}-00000000-1920", big + ["50 50 60 12"])
+    boxes(f"{v}-00000000-1920", big + ["50 50 14 14"])
+    out, _, _ = detcoco.convert([d], 50, 3, repeat_small=3)
+    tr = out["train"]
+    names = sorted(i["site"] for i in tr["images"])
+    assert names == [t1, t1, t1, t2], names
+    assert len({i["id"] for i in tr["images"]}) == 4
+    assert len(tr["annotations"]) == 12 and len({a["id"] for a in tr["annotations"]}) == 12
+    per = {i["id"]: 0 for i in tr["images"]}
+    for a in tr["annotations"]:
+        per[a["image_id"]] += 1
+    assert set(per.values()) == {3}, per
+    assert len(out["val"]["images"]) == 1
+    # The default repeats nothing.
+    out, _, _ = detcoco.convert([d], 50, 3)
+    assert len(out["train"]["images"]) == 2
+
 print("detcoco: ok")
