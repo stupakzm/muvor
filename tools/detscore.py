@@ -20,6 +20,10 @@ not: precision counts a second label on a card, or one on a line inside it,
 as wrong, though its click does what the user wanted. 1 - on-tgt is the
 share of clicks that land on nothing a user could want, the precision goal
 since 2026-12-10 (plan.md).
+
+**size** lines give recall per target size, by the target's longer side in
+px: a detector can lose the checkboxes and radios while its totals hold
+(plan.md PHASE 5, s960g).
 """
 
 import os
@@ -86,18 +90,29 @@ def iou(a, b):
     return inter / (a[2] * a[3] + b[2] * b[3] - inter)
 
 
+BUCKETS = (("<=16", 16), ("17-32", 32), ("33-100", 100), (">100", float("inf")))
+
+
+def bucket(w, h):
+    """A target's size bucket, by its longer side: a 60x12 line of text is
+    not a tiny target, a 14x14 radio is."""
+    return next(name for name, top in BUCKETS if max(w, h) <= top)
+
+
 def score(truth, preds, min_conf):
-    """Match one screen. Returns (targets, kept boxes, IoU of each match)."""
+    """Match one screen. Returns (targets, kept boxes, IoU of each match,
+    the targets matched)."""
     kept = sorted((p for p in preds if p[4] >= min_conf), key=lambda p: -p[4])
     free = list(truth)
-    ious = []
+    ious, matched = [], []
     for p in kept:
         hits = [t for t in free if clicks(p, t)]
         if hits:
             best = max(hits, key=lambda t: iou(p, t))
             free.remove(best)
             ious.append(iou(p, best))
-    return len(truth), len(kept), ious
+            matched.append(best)
+    return len(truth), len(kept), ious, matched
 
 
 def on_target(truth, preds, min_conf):
@@ -119,12 +134,17 @@ def ratio(a, b):
 def cmd_score(truth_dir, pred_dir, min_conf):
     rows, T, K, M, I, O = [], 0, 0, 0, 0.0, 0
     per_screen = []
+    sizes = {name: [0, 0] for name, _ in BUCKETS}
     for name in screens(truth_dir):
         truth = read_boxes(os.path.join(truth_dir, name + ".truth"), 4)
         # A missing answer is an error, not a zero: a detector that crashed
         # on one screen must not read as one that found nothing there.
         preds = read_boxes(os.path.join(pred_dir, name + ".boxes"), 5)
-        t, k, ious = score(truth, preds, min_conf)
+        t, k, ious, matched = score(truth, preds, min_conf)
+        for tg in truth:
+            sizes[bucket(tg[2], tg[3])][0] += 1
+        for tg in matched:
+            sizes[bucket(tg[2], tg[3])][1] += 1
         m, o = len(ious), on_target(truth, preds, min_conf)
         rows.append(f"{name:<32} {t:5} {k:5} {m:5}  {ratio(m, t)}  {ratio(m, k)}  {ratio(sum(ious), m)}  {ratio(o, k)}")
         T, K, M, I, O = T + t, K + k, M + m, I + sum(ious), O + o
@@ -132,6 +152,8 @@ def cmd_score(truth_dir, pred_dir, min_conf):
     print(f"min conf {min_conf}")
     print(f"{'screen':<32} {'tgt':>5} {'box':>5} {'hit':>5}  recall precis  IoU    on-tgt")
     print("\n".join(rows))
+    for name, (n, f) in sizes.items():
+        print(f"  size {name:<7} {n:5}  {ratio(f, n)}")
     mean, n = site_mean(per_screen)
     print(f"{'SITE MEAN on-tgt':<32} {mean:.3f} over {n} sites")
     print(f"{'ALL':<32} {T:5} {K:5} {M:5}  {ratio(M, T)}  {ratio(M, K)}  {ratio(I, M)}  {ratio(O, K)}")
