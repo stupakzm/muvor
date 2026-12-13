@@ -138,10 +138,16 @@ pub fn on_signal(announce: std::sync::Arc<Announce>) {
                 )
                 .await;
             });
+            // Both lines unconditional: a stop at logout once outlived
+            // TimeoutStopSec (ERRORS.md d34013a2c3bd) and the journal could
+            // not say whether this thread woke at all or hung after waking.
+            let start = std::time::Instant::now();
+            println!("muvor daemon: stop signal received");
             if announce.owes_restore() {
                 println!("muvor daemon: restoring org.a11y.Status.IsEnabled to false");
             }
             announce.restore();
+            println!("muvor daemon: exiting after {:?}", start.elapsed());
             std::process::exit(0);
         })
         .ok();
