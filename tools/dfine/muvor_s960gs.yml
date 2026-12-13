@@ -1,0 +1,8 @@
+# muvor_s960g on coco6s = coco6 with every train shot holding a target
+# <=16 px listed 4 times (detcoco --repeat-small 4, plan.md PHASE 5): s960g
+# lost the checkboxes and radios. Same recipe, init and val; its own output dir.
+__include__: [
+  'muvor_s960.yml',
+]
+
+output_dir: ./output/muvor_s960gs
