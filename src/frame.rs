@@ -88,17 +88,34 @@ fn read(png: &[u8]) -> Result<(Vec<u8>, usize, usize, usize), String> {
 /// picking one and saying so is cheaper than wondering later.
 pub fn decode(png: &[u8], origin: (i32, i32)) -> Result<Luma, String> {
     let (buf, w, h, channels) = read(png)?;
+    Ok(luma_of(&buf, w, h, channels, origin))
+}
+
+/// Luma and RGB from one read: the trained model wants colour and the
+/// fingerprint wants luma, and inflating a 1080p PNG costs ~30 ms each time.
+pub fn decode_both(png: &[u8], origin: (i32, i32)) -> Result<(Luma, Rgb), String> {
+    let (buf, w, h, channels) = read(png)?;
+    let luma = luma_of(&buf, w, h, channels, origin);
+    let pixels = buf
+        .chunks_exact(channels)
+        .take(w * h)
+        .flat_map(|px| [px[0], px[1], px[2]])
+        .collect();
+    Ok((luma, Rgb { pixels, w, h }))
+}
+
+fn luma_of(buf: &[u8], w: usize, h: usize, channels: usize, origin: (i32, i32)) -> Luma {
     let mut pixels = vec![0u8; w * h];
     for (out, px) in pixels.iter_mut().zip(buf.chunks_exact(channels)) {
         let (r, g, b) = (px[0] as u32, px[1] as u32, px[2] as u32);
         *out = ((r * 77 + g * 150 + b * 29) >> 8) as u8;
     }
-    Ok(Luma {
+    Luma {
         pixels,
         w,
         h,
         origin,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -153,6 +170,21 @@ mod tests {
         let got = decode_rgb(&rgba_png(2, 1, &px)).expect("decodes");
         assert_eq!((got.w, got.h), (2, 1));
         assert_eq!(got.pixels, vec![10, 20, 30, 40, 50, 60]);
+    }
+
+    #[test]
+    fn both_from_one_read_equal_each_decoded_alone() {
+        let px = [10u8, 20, 30, 0, 40, 50, 60, 255, 200, 100, 0, 9, 1, 2, 3, 4];
+        let png = rgba_png(2, 2, &px);
+        let (luma, rgb) = decode_both(&png, (5, 7)).expect("decodes");
+        let alone = decode(&png, (5, 7)).expect("decodes");
+        assert_eq!(luma.pixels, alone.pixels);
+        assert_eq!(
+            (luma.w, luma.h, luma.origin),
+            (alone.w, alone.h, alone.origin)
+        );
+        assert_eq!(rgb.pixels, decode_rgb(&png).expect("decodes").pixels);
+        assert_eq!((rgb.w, rgb.h), (2, 2));
     }
 
     #[test]

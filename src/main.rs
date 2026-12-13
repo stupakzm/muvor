@@ -1605,7 +1605,7 @@ struct Assembly {
     deep: bool,
     t_deep: std::time::Duration,
     /// The parts of `t_deep` that cost: the shell's capture (PNG encode and
-    /// the bus), the luma decode, and the model with its own RGB decode.
+    /// the bus), the one PNG decode, and the model.
     t_deep_parts: [std::time::Duration; 3],
     t_label: std::time::Duration,
 }
@@ -1684,16 +1684,17 @@ fn assemble(
         let t = std::time::Instant::now();
         let shot = shell.capture()?;
         t_deep_parts[0] = t.elapsed();
-        let luma = frame::decode(&shot.png, (shot.x, shot.y))?;
+        let (luma, rgb) = decode(&shot.png, (shot.x, shot.y), only)?;
         t_deep_parts[1] = t.elapsed() - t_deep_parts[0];
         let params = muvor_core::Params::for_scale(shot.scale);
-        let model = if only {
-            let m = std::time::Instant::now();
-            let found = trained.ask(&shot.png, (shot.x, shot.y), shot.scale)?;
-            t_deep_parts[2] = m.elapsed();
-            Some(found)
-        } else {
-            None
+        let model = match rgb {
+            Some(rgb) => {
+                let m = std::time::Instant::now();
+                let found = trained.ask(&rgb, (shot.x, shot.y), shot.scale)?;
+                t_deep_parts[2] = m.elapsed();
+                Some(found)
+            }
+            None => None,
         };
         for (pi, pane) in panes.iter().enumerate() {
             let area = clip(pane.area, luma.bounds());
@@ -1906,13 +1907,12 @@ fn revalidate_cv(
     above: &[Rect],
 ) -> Result<muvor_core::CvVerdict, Box<dyn std::error::Error>> {
     let shot = shell.capture()?;
-    let luma = frame::decode(&shot.png, (shot.x, shot.y))?;
-    let area = clip(Rect::new(win.x, win.y, win.w, win.h), luma.bounds());
     let only = omni::enabled();
-    let model = if only {
-        Some(trained.ask(&shot.png, (shot.x, shot.y), shot.scale)?)
-    } else {
-        None
+    let (luma, rgb) = decode(&shot.png, (shot.x, shot.y), only)?;
+    let area = clip(Rect::new(win.x, win.y, win.w, win.h), luma.bounds());
+    let model = match rgb {
+        Some(rgb) => Some(trained.ask(&rgb, (shot.x, shot.y), shot.scale)?),
+        None => None,
     };
     let mut occupied = Vec::new();
     if let Some(f) = det
@@ -2104,6 +2104,20 @@ fn camera(
         None => {
             muvor_core::targets_in_window(&luma.pixels, luma.w, area, occupied, luma.origin, params)
         }
+    }
+}
+
+/// The capture as luma, and as RGB too when the model will read it: one
+/// PNG inflate either way.
+fn decode(
+    png: &[u8],
+    origin: (i32, i32),
+    model: bool,
+) -> Result<(frame::Luma, Option<frame::Rgb>), String> {
+    if model {
+        frame::decode_both(png, origin).map(|(l, r)| (l, Some(r)))
+    } else {
+        frame::decode(png, origin).map(|l| (l, None))
     }
 }
 
@@ -3233,10 +3247,14 @@ fn hint(
             "    capture      {:>6.2}   the shell's PNG, over the bus",
             ms(cap)
         );
-        say!(out, "    decode       {:>6.2}   PNG -> luma", ms(dec));
         say!(
             out,
-            "    model        {:>6.2}   PNG -> RGB + detector",
+            "    decode       {:>6.2}   PNG -> luma (+ RGB for the model), one read",
+            ms(dec)
+        );
+        say!(
+            out,
+            "    model        {:>6.2}   resize + detector",
             ms(model)
         );
     }

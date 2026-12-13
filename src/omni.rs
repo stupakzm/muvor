@@ -42,11 +42,11 @@ pub struct Trained {
 }
 
 impl Trained {
-    /// Every box in `png`, a frame whose top-left is at `origin` on screen
+    /// Every box in `rgb`, a frame whose top-left is at `origin` on screen
     /// and which holds `scale` image pixels per logical pixel.
     pub fn ask(
         &mut self,
-        png: &[u8],
+        rgb: &frame::Rgb,
         origin: (i32, i32),
         scale: f64,
     ) -> Result<Vec<Found>, String> {
@@ -56,7 +56,7 @@ impl Trained {
                 &owndet::dir().ok_or("owndet: HOME is not set")?,
             )?),
         };
-        let boxes = model.detect(&frame::decode_rgb(png)?)?;
+        let boxes = model.detect(rgb)?;
         Ok(found(&boxes, origin, scale))
     }
 }
