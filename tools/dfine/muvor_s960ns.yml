@@ -1,0 +1,9 @@
+# Ablation of muvor_s960gs (plan.md PHASE 5): the same data without gtk1,
+# whose unlabelled GTK text may teach that a paragraph is background
+# (s960tg and s960g lost tri-para/tri-tap; web3, without gtk1, did not).
+# Val is coco6's, unchanged. Its own output dir.
+__include__: [
+  'muvor_s960.yml',
+]
+
+output_dir: ./output/muvor_s960ns
