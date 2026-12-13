@@ -1604,6 +1604,9 @@ struct Assembly {
     hints: Vec<shell::Hint>,
     deep: bool,
     t_deep: std::time::Duration,
+    /// The parts of `t_deep` that cost: the shell's capture (PNG encode and
+    /// the bus), the luma decode, and the model with its own RGB decode.
+    t_deep_parts: [std::time::Duration; 3],
     t_label: std::time::Duration,
 }
 
@@ -1676,13 +1679,19 @@ fn assemble(
     let mut cv: Vec<muvor_core::CvClaim> = Vec::new();
     let mut cv_pane: Vec<usize> = Vec::new();
     let mut t_deep = std::time::Duration::ZERO;
+    let mut t_deep_parts = [std::time::Duration::ZERO; 3];
     if go_deep {
         let t = std::time::Instant::now();
         let shot = shell.capture()?;
+        t_deep_parts[0] = t.elapsed();
         let luma = frame::decode(&shot.png, (shot.x, shot.y))?;
+        t_deep_parts[1] = t.elapsed() - t_deep_parts[0];
         let params = muvor_core::Params::for_scale(shot.scale);
         let model = if only {
-            Some(trained.ask(&shot.png, (shot.x, shot.y), shot.scale)?)
+            let m = std::time::Instant::now();
+            let found = trained.ask(&shot.png, (shot.x, shot.y), shot.scale)?;
+            t_deep_parts[2] = m.elapsed();
+            Some(found)
         } else {
             None
         };
@@ -1848,6 +1857,7 @@ fn assemble(
         hints,
         deep: go_deep,
         t_deep,
+        t_deep_parts,
         t_label,
     })
 }
@@ -3140,6 +3150,7 @@ fn hint(
     let (mut labels, mut placements) = (asm.labels.clone(), std::mem::take(&mut asm.placements));
     let mut hints = std::mem::take(&mut asm.hints);
     let (go_deep, t_deep, t_label) = (asm.deep, asm.t_deep, asm.t_label);
+    let t_deep_parts = asm.t_deep_parts;
 
     // **The keyboard is one stream from here to the end of movement mode.**
     //
@@ -3215,6 +3226,18 @@ fn hint(
             ms(t_deep),
             cv.len(),
             if cv.len() == 1 { "" } else { "s" }
+        );
+        let [cap, dec, model] = t_deep_parts;
+        say!(
+            out,
+            "    capture      {:>6.2}   the shell's PNG, over the bus",
+            ms(cap)
+        );
+        say!(out, "    decode       {:>6.2}   PNG -> luma", ms(dec));
+        say!(
+            out,
+            "    model        {:>6.2}   PNG -> RGB + detector",
+            ms(model)
         );
     }
     say!(out, "  ------------------------");
