@@ -1523,7 +1523,9 @@ export default class MuvorExtension extends Extension {
      *  keyboard and not from it. The cost is one stray release in the
      *  application for a key still held at the replay, which is harmless. */
     _replay(keyvals) {
-        this._vkbd ??= Clutter.get_default_backend().get_default_seat()
+        // The stage's backend from GNOME 48 on; get_default_backend before.
+        this._vkbd ??= (global.stage.context?.get_backend?.() ?? Clutter.get_default_backend())
+            .get_default_seat()
             .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
         let t = GLib.get_monotonic_time();
         for (const keyval of keyvals) {
