@@ -155,12 +155,31 @@ the target's rectangle (a few ms), whatever the setting.
 
 ## Requirements
 
-- Linux with GNOME on Wayland
+- Linux with **GNOME Shell 45–49 on Wayland**. Only 48 has been run; the
+  extension declares 45–49, and anything else needs a port.
 - [uictl](https://github.com/stupakzm/uictl), running as `uictld`
-- Rust (edition and MSRV pinned in `Cargo.toml`)
-- An AT-SPI-exposing toolkit for detection to see anything
+- Rust 1.85 or newer
+- An AT-SPI-exposing toolkit (GTK, Qt, Firefox, Chromium) for detection to
+  see anything
+- Optional, for the image detector: ONNX Runtime 1.22 and a trained model in
+  `~/.local/share/muvor/owndet` (`tools/owndet-install.sh`). It runs on an
+  NVIDIA GPU through CUDA 12 when that loads (~26 ms a 1080p screen) and on
+  every CPU core otherwise (~370 ms on 12 threads). The model is not
+  distributed yet; without it muvor uses the accessibility tree alone.
 
-## Build
+### Packages
+
+To build (`pipewire` is bound through bindgen, hence clang) and to run:
+
+| distro | build | run |
+|---|---|---|
+| Debian 13 / Ubuntu 24.04+ | `build-essential pkg-config clang libpipewire-0.3-dev libspa-0.2-dev` | `gnome-shell at-spi2-core libglib2.0-bin pipewire` |
+| Fedora 40+ | `gcc pkgconf-pkg-config clang-devel pipewire-devel` | `gnome-shell at-spi2-core glib2 pipewire` |
+| Arch | `base-devel clang pipewire` | `gnome-shell at-spi2-core glib2 pipewire` |
+
+Debian 13 is the one verified; the Fedora and Arch names are untested.
+
+## Build and install
 
 ```bash
 tools/install-bin.sh    # cargo build --release, then a root-owned /usr/local/bin/muvor (sudo)
@@ -171,10 +190,12 @@ binary (`exe=/usr/local/bin/muvor` in `/etc/uictl/clients`); a copy the user
 can write could be replaced by any of their processes, which would then
 claim the name.
 
-Install the extension:
+Install the extension, then **log out and back in**: GNOME Shell on Wayland
+reads extensions only at login.
 
 ```bash
 extension/install.sh
+gnome-extensions enable muvor@muvor.local
 ```
 
 The `muvor-daemon` user unit is in [`packaging/systemd/`](packaging/systemd/)
