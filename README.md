@@ -114,31 +114,31 @@ has no `strips`), muvor falls back to the next one in the table.
 before it.
 
 **Why strips are faster.** The shell can hand over pixels only by encoding
-a PNG, with no options, and the encode dominates the time. Each strip is
-encoded on its own worker thread, so the wait is the slowest strip's, not
-the whole screen's. The pixels muvor gets are identical to the single
-PNG's, so detection results don't change.
+a PNG, with no options. Each strip is encoded on its own worker thread, so
+the wait is the slowest strip's, not the whole screen's. The pixels muvor
+gets are identical to the single PNG's, so detection results don't change.
+
+**Why `cast` is not the default.** mutter sends a ScreenCast frame only when
+something on screen changes. On a still screen no frame arrives within
+muvor's 500 ms deadline, and the hint falls back to `png`. In real use that
+happened in 62 of 75 hints; `cast` was fast only on a moving screen, such as
+a playing video.
 
 **Measured on one machine only:** Intel i5-11400H (12 threads), RTX 3060
-Laptop, GNOME Shell 48.7, in a 1280×720 nested shell (`tools/nested-shell.sh`):
+Laptop, GNOME Shell 48.7, one 1920×1080 monitor, `muvor hint --measure`:
 
 | capture | time, including the D-Bus transfer |
 |---|---|
-| `png` | 81–86 ms |
-| `strips`, 2 | ~56 ms |
-| `strips`, 4 | ~44 ms |
-| `strips`, 8 | 32–41 ms |
-| `strips`, 16 | 28–32 ms |
-| `strips`, 32 | 27–28 ms |
-| `cast`, at 1920×1080 on the real session | 40–90 ms |
+| `strips`, 16 | 40–46 ms |
+| `strips`, 24 or 32 | 40–43 ms |
+| `cast`, when a frame arrives | 29–81 ms (median 42) |
+| `cast`, still screen (falls back to `png`) | ~590 ms |
+| `png` | ~185 ms |
 
 **Your numbers may differ.** The gain comes from parallel encoding, so it
-scales with CPU cores: with fewer cores, more strips stop helping sooner,
-and a few strips may be all that is worth having. A 1080p screen has 2.25×
-the pixels of the measured one. Screen content matters too: a busy or
-moving screen encodes slower than a flat one. Strips beyond the number of
-CPU threads mostly add overhead. Try a few values with `muvor hint
---measure` and keep the fastest.
+scales with CPU cores: with fewer cores, more strips stop helping sooner.
+Screen content matters too: a busy screen encodes slower than a flat one.
+Try a few values with `muvor hint --measure` and keep the fastest.
 
 Change it with `gsettings` (the schema ships with the extension, so give
 its directory):
