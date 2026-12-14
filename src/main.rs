@@ -1035,6 +1035,7 @@ fn owndet_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
         return Err("usage: muvor owndet <png dir> <out dir>".into());
     };
     let mut model = owndet::Model::load(&owndet::dir().ok_or("owndet: HOME is not set")?)?;
+    println!("model on {}", model.provider);
     std::fs::create_dir_all(dst)?;
     let mut names: Vec<_> = std::fs::read_dir(src)?
         .filter_map(|e| e.ok()?.file_name().into_string().ok())

@@ -54,8 +54,12 @@ impl Trained {
                 w: 1920,
                 h: 1080,
             };
-            if let Err(e) = t.model().and_then(|m| m.detect(&blank)) {
-                println!("owndet: not warmed ({e}); the first hint will load it");
+            match t
+                .model()
+                .and_then(|m| m.detect(&blank).map(|_| m.provider.clone()))
+            {
+                Ok(provider) => println!("owndet: warmed, on {provider}"),
+                Err(e) => println!("owndet: not warmed ({e}); the first hint will load it"),
             }
         }
         t

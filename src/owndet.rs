@@ -2,9 +2,11 @@
 //!
 //! The ONNX graph `tools/detexport.py` writes: D-FINE-S and its
 //! postprocessor, batch 1. ONNX Runtime is loaded at run time from
-//! [`dir`]`/ort` (`tools/owndet-install.sh` puts it there), with the CUDA
-//! provider or not at all — on the CPU one screen costs ~900 ms, and a hint
-//! that slow is a broken hint, not a slower one.
+//! [`dir`]`/ort` (`tools/owndet-install.sh` puts it there), on the CUDA
+//! provider when it loads and on every CPU core when it does not. The CPU is
+//! the slow road, kept so a machine without NVIDIA still gets a detector:
+//! 377 ms a 1080p screen on 12 threads against CUDA's ~26, with the same
+//! boxes to within a pixel (plan.md 2026-12-14 "CPU fallback").
 //!
 //! The input must be the one the model was scored on: Pillow's bilinear
 //! resize of the RGB screen. [`resize`] is that resize, bit for bit, so the
@@ -34,6 +36,8 @@ pub fn dir() -> Option<PathBuf> {
 
 pub struct Model {
     session: Session,
+    /// Where it runs, for the logs: "CUDA" or "CPU, N threads".
+    pub provider: String,
     /// The input the graph was exported at: (w, h).
     size: (usize, usize),
 }
@@ -45,19 +49,33 @@ impl Model {
         ort::init_from(lib.display().to_string())
             .commit()
             .map_err(|err| e(&format!("cannot load {}", lib.display()), err))?;
-        let session = Session::builder()
+        let model = dir.join("model.onnx");
+        let cuda = Session::builder()
             .and_then(|b| {
                 b.with_execution_providers([CUDAExecutionProvider::default()
                     .build()
                     .error_on_failure()])
             })
-            .and_then(|b| b.commit_from_file(dir.join("model.onnx")))
-            .map_err(|err| {
-                e(
-                    "no CUDA session (is LD_LIBRARY_PATH set? `systemctl --user cat muvor-daemon`)",
-                    err,
-                )
-            })?;
+            .and_then(|b| b.commit_from_file(&model));
+        let (session, provider) = match cuda {
+            Ok(s) => (s, "CUDA".to_owned()),
+            Err(no_cuda) => {
+                let threads = std::thread::available_parallelism().map_or(1, usize::from);
+                let cpu = Session::builder()
+                    .and_then(|b| b.with_intra_threads(threads))
+                    .and_then(|b| b.commit_from_file(&model))
+                    .map_err(|err| {
+                        e(
+                            &format!(
+                                "no CUDA session ({no_cuda}; is LD_LIBRARY_PATH set? \
+                                 `systemctl --user cat muvor-daemon`) and no CPU one"
+                            ),
+                            err,
+                        )
+                    })?;
+                (cpu, format!("CPU, {threads} threads"))
+            }
+        };
         let shape = session
             .inputs
             .first()
@@ -70,6 +88,7 @@ impl Model {
         };
         Ok(Self {
             session,
+            provider,
             size: (w as usize, h as usize),
         })
     }
