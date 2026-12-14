@@ -24,6 +24,25 @@ const FLOOR: f64 = 0.01;
 /// Two boxes overlapping more than this are one answer (detpredict's).
 const OVERLAP: f64 = 0.5;
 
+/// The tile pass answers for targets up to this longer side; the
+/// whole-screen pass owns the rest (detpredict's SMALL).
+const SMALL: i32 = 32;
+/// Tile overlap, wider than [`SMALL`]: a target cut by one tile is whole in
+/// the next (detpredict's SEAM).
+const SEAM: usize = 64;
+/// A box this close to an edge a tile shares is a cut-off part (EDGE).
+const EDGE: i32 = 2;
+/// A whole-screen box this sure has answered for what is under it (CLAIM).
+const CLAIM: f32 = 0.25;
+/// A box longer than this is a card or panel and claims nothing (CONTAINER).
+const CONTAINER: i32 = 100;
+/// A grey step this large between neighbours is an edge (STEP).
+const STEP: i16 = 24;
+/// A tile runs only when more than this share of its pixels are unclaimed
+/// edges: on coco6/val it runs ~3 of 6 tiles and keeps 86% of the gain for
+/// targets <= 16 px (.372 -> .558 found; plan.md "Gate").
+const GATE: f64 = 0.025;
+
 /// One box in image pixels: x, y, w, h, confidence.
 pub type ImageBox = (i32, i32, i32, i32, f32);
 
@@ -74,6 +93,22 @@ impl Model {
         })
     }
 
+    /// [`Model::detect`], plus the small boxes of the model run at the
+    /// screen's own resolution over every tile that is busy but unclaimed.
+    /// The model's input halves a 1920 px screen, so a 14 px radio reached
+    /// it as 7 px (plan.md "Tile pass").
+    pub fn detect_tiled(&mut self, rgb: &Rgb) -> Result<Vec<ImageBox>, String> {
+        let mut found = self.detect(rgb)?;
+        let open = unclaimed(edges(&grey(rgb), rgb.w), rgb.w, &found);
+        for t in tiles(rgb.w, rgb.h, self.size) {
+            if busy(&open, rgb.w, t) {
+                let part = self.detect(&crop(rgb, t))?;
+                found.extend(from_tile(&part, t, rgb.w, rgb.h));
+            }
+        }
+        Ok(dedupe(found))
+    }
+
     /// Every box the model returns at or above [`FLOOR`], deduplicated, in
     /// the image's pixels.
     pub fn detect(&mut self, rgb: &Rgb) -> Result<Vec<ImageBox>, String> {
@@ -97,6 +132,105 @@ impl Model {
         let (_, scores) = out["scores"].try_extract_tensor::<f32>().map_err(e)?;
         let (_, labels) = out["labels"].try_extract_tensor::<i64>().map_err(e)?;
         Ok(to_boxes(boxes, scores, labels))
+    }
+}
+
+/// A tile: x0, y0, x1, y1 in image pixels.
+type Tile = (usize, usize, usize, usize);
+
+/// Starts of tiles of `size` covering `0..length`, overlapping by at least [`SEAM`].
+fn tile_starts(length: usize, size: usize) -> Vec<usize> {
+    if length <= size {
+        return vec![0];
+    }
+    let n = (length - SEAM).div_ceil(size - SEAM);
+    let last = (length - size) as f64;
+    (0..n)
+        .map(|i| (i as f64 * last / (n - 1) as f64).round_ties_even() as usize)
+        .collect()
+}
+
+/// Tiles of the model's input `size` (w, h) covering a `w` x `h` image.
+fn tiles(w: usize, h: usize, (tw, th): (usize, usize)) -> Vec<Tile> {
+    let xs = tile_starts(w, tw);
+    tile_starts(h, th)
+        .into_iter()
+        .flat_map(|y| {
+            xs.iter()
+                .map(move |&x| (x, y, (x + tw).min(w), (y + th).min(h)))
+        })
+        .collect()
+}
+
+/// A tile's boxes in image pixels: only the small ones, and none touching an
+/// edge the tile shares with a neighbour, whose target is cut.
+fn from_tile(boxes: &[ImageBox], (x0, y0, x1, y1): Tile, w: usize, h: usize) -> Vec<ImageBox> {
+    let (tw, th) = ((x1 - x0) as i32, (y1 - y0) as i32);
+    boxes
+        .iter()
+        .filter(|&&(bx, by, bw, bh, _)| {
+            bw.max(bh) <= SMALL
+                && !(x0 > 0 && bx <= EDGE)
+                && !(y0 > 0 && by <= EDGE)
+                && !(x1 < w && bx + bw >= tw - EDGE)
+                && !(y1 < h && by + bh >= th - EDGE)
+        })
+        .map(|&(bx, by, bw, bh, c)| (bx + x0 as i32, by + y0 as i32, bw, bh, c))
+        .collect()
+}
+
+/// Pillow's `convert("L")`: ITU-R 601-2 luma in its 16-bit fixed point.
+fn grey(rgb: &Rgb) -> Vec<u8> {
+    rgb.pixels
+        .chunks_exact(3)
+        .map(|p| {
+            ((u32::from(p[0]) * 19595 + u32::from(p[1]) * 38470 + u32::from(p[2]) * 7471 + 0x8000)
+                >> 16) as u8
+        })
+        .collect()
+}
+
+/// Edge map of a grey image `w` wide: a step of [`STEP`] to the right or below.
+fn edges(grey: &[u8], w: usize) -> Vec<bool> {
+    let g = |i: usize| i16::from(grey[i]);
+    let step = |i: usize, j: usize| (g(j) - g(i)).abs() >= STEP;
+    (0..grey.len())
+        .map(|i| (i % w + 1 < w && step(i, i + 1)) || (i + w < grey.len() && step(i, i + w)))
+        .collect()
+}
+
+/// `edge` with every pixel under a sure, non-container box cleared.
+fn unclaimed(mut edge: Vec<bool>, w: usize, boxes: &[ImageBox]) -> Vec<bool> {
+    let h = edge.len() / w;
+    let clamp = |v: i32, hi: usize| (v.max(0) as usize).min(hi);
+    for &(x, y, bw, bh, c) in boxes {
+        if c >= CLAIM && bw.max(bh) <= CONTAINER {
+            for row in clamp(y, h)..clamp(y + bh, h) {
+                edge[row * w + clamp(x, w)..row * w + clamp(x + bw, w)].fill(false);
+            }
+        }
+    }
+    edge
+}
+
+/// Whether more than [`GATE`] of a tile's pixels are unclaimed edges.
+fn busy(open: &[bool], w: usize, (x0, y0, x1, y1): Tile) -> bool {
+    let n: usize = (y0..y1)
+        .map(|r| open[r * w + x0..r * w + x1].iter().filter(|&&e| e).count())
+        .sum();
+    n as f64 > GATE * ((x1 - x0) * (y1 - y0)) as f64
+}
+
+/// The part of `rgb` under a tile.
+fn crop(rgb: &Rgb, (x0, y0, x1, y1): Tile) -> Rgb {
+    let mut pixels = Vec::with_capacity((x1 - x0) * (y1 - y0) * 3);
+    for r in y0..y1 {
+        pixels.extend_from_slice(&rgb.pixels[(r * rgb.w + x0) * 3..(r * rgb.w + x1) * 3]);
+    }
+    Rgb {
+        pixels,
+        w: x1 - x0,
+        h: y1 - y0,
     }
 }
 
@@ -304,6 +438,106 @@ mod tests {
     }
 
     const BUTTON: ImageBox = (100, 100, 40, 20, 0.9);
+
+    #[test]
+    fn tiles_match_detpredict() {
+        // test_detpredict.py's grid, so the two passes run the same tiles.
+        assert_eq!(
+            tiles(1920, 1048, (960, 960)),
+            vec![
+                (0, 0, 960, 960),
+                (480, 0, 1440, 960),
+                (960, 0, 1920, 960),
+                (0, 88, 960, 1048),
+                (480, 88, 1440, 1048),
+                (960, 88, 1920, 1048)
+            ]
+        );
+        assert_eq!(tiles(800, 600, (960, 960)), vec![(0, 0, 800, 600)]);
+    }
+
+    #[test]
+    fn a_tile_gives_only_whole_small_boxes() {
+        let mid = (480, 88, 1440, 1048);
+        let got = from_tile(
+            &[
+                (100, 100, 14, 14, 0.4),
+                (10, 10, SMALL + 1, 20, 0.9),
+                (0, 300, 14, 14, 0.5),
+                (950, 300, 10, 14, 0.5),
+                (100, 100, SMALL, 10, 0.5),
+            ],
+            mid,
+            1920,
+            1048,
+        );
+        assert_eq!(
+            got,
+            vec![(580, 188, 14, 14, 0.4), (580, 188, SMALL, 10, 0.5)]
+        );
+        // At the image's own border nothing is cut.
+        let corner = (0, 0, 960, 960);
+        assert_eq!(
+            from_tile(&[(0, 0, 14, 14, 0.5)], corner, 1920, 1048),
+            vec![(0, 0, 14, 14, 0.5)]
+        );
+    }
+
+    #[test]
+    fn the_gate_runs_a_tile_only_over_unclaimed_edges() {
+        // Dark vertical stripes, 2 px every 4, over an 80 px square in the right
+        // half of a flat grey 200 x 100 image: busy enough to pass the gate.
+        let (w, h) = (200, 100);
+        let mut rgb = Rgb {
+            pixels: vec![200; w * h * 3],
+            w,
+            h,
+        };
+        for y in 10..90 {
+            for x in (110..190).filter(|x| x % 4 < 2) {
+                rgb.pixels[(y * w + x) * 3..(y * w + x) * 3 + 3].fill(40);
+            }
+        }
+        let e = edges(&grey(&rgb), w);
+        let (left, right) = ((0, 0, 100, 100), (100, 0, 200, 100));
+        assert!(busy(&e, w, right) && !busy(&e, w, left));
+        // A sure small box claims it; an unsure one or a container does not.
+        let open_right = |b: ImageBox| busy(&unclaimed(e.clone(), w, &[b]), w, right);
+        assert!(!open_right((108, 8, 84, 84, 0.9)));
+        assert!(open_right((108, 8, 84, 84, 0.1)));
+        assert!(open_right((99, 0, 101, 100, 0.9)));
+    }
+
+    #[test]
+    fn grey_is_pillows_luma() {
+        // Pillow: Image.new("RGB", (1, 1), c).convert("L").getpixel((0, 0)).
+        let one = |c: [u8; 3]| {
+            grey(&Rgb {
+                pixels: c.to_vec(),
+                w: 1,
+                h: 1,
+            })[0]
+        };
+        assert_eq!(one([255, 0, 0]), 76);
+        assert_eq!(one([0, 255, 0]), 150);
+        assert_eq!(one([0, 0, 255]), 29);
+        assert_eq!(one([12, 200, 77]), 130);
+    }
+
+    #[test]
+    fn crop_takes_the_tile_rows() {
+        let rgb = Rgb {
+            pixels: (0..4 * 3 * 3).map(|v| v as u8).collect(),
+            w: 4,
+            h: 3,
+        };
+        let c = crop(&rgb, (1, 1, 3, 3));
+        assert_eq!((c.w, c.h), (2, 2));
+        assert_eq!(
+            c.pixels,
+            vec![15, 16, 17, 18, 19, 20, 27, 28, 29, 30, 31, 32]
+        );
+    }
 
     #[test]
     fn dedupe_keeps_one_label_per_click() {

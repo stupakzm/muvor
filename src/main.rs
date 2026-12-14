@@ -1046,7 +1046,9 @@ fn owndet_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
             std::path::Path::new(src).join(format!("{name}.png")),
         )?)?;
         let t = std::time::Instant::now();
-        let boxes = model.detect(&rgb)?;
+        // The daemon's own call, tile pass included, so a score of these
+        // boxes is the live hint's.
+        let boxes = model.detect_tiled(&rgb)?;
         times.push(t.elapsed());
         let text: String = boxes
             .iter()
@@ -1063,7 +1065,7 @@ fn owndet_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     println!("{} screens -> {dst}", names.len());
     if let (Some(mid), Some(worst)) = (kept.get(kept.len() / 2), kept.last()) {
         println!(
-            "resize + model time: median {:.1} ms, worst {:.1} ms over {} screens",
+            "resize + model + tiles time: median {:.1} ms, worst {:.1} ms over {} screens",
             mid.as_secs_f64() * 1e3,
             worst.as_secs_f64() * 1e3,
             kept.len()

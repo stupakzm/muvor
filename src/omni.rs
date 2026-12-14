@@ -78,7 +78,7 @@ impl Trained {
         origin: (i32, i32),
         scale: f64,
     ) -> Result<Vec<Found>, String> {
-        let boxes = self.model()?.detect(rgb)?;
+        let boxes = self.model()?.detect_tiled(rgb)?;
         Ok(found(&boxes, origin, scale))
     }
 }
