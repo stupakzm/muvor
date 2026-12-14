@@ -72,8 +72,28 @@ impl Announce {
     pub fn restore(&self) {
         let mut owed = self.owed.lock().expect("announce lock");
         if let Some(previous) = owed.take() {
-            let _ = self.write(previous);
+            let _ = self.write_if_running(previous);
         }
+    }
+
+    /// `Set` without D-Bus activation. At logout the a11y bus can exit
+    /// before muvor is stopped, and an ordinary call STARTS it again: on
+    /// 2026-12-13 that activation never answered mid-shutdown and the stop
+    /// ran into TimeoutStopSec and SIGKILL (ERRORS.md d34013a2c3bd). A bus
+    /// that is gone took its flag with it, so there is nothing to restore.
+    fn write_if_running(&self, value: bool) -> Fallible<()> {
+        let props = self.rt.block_on(zbus::Proxy::new(
+            &self.conn,
+            DEST,
+            PATH,
+            "org.freedesktop.DBus.Properties",
+        ))?;
+        self.rt.block_on(props.call_with_flags::<_, _, ()>(
+            "Set",
+            zbus::proxy::MethodFlags::NoAutoStart.into(),
+            &(IFACE, PROP, zbus::zvariant::Value::from(value)),
+        ))?;
+        Ok(())
     }
 
     fn proxy(&self) -> Fallible<zbus::Proxy<'_>> {
@@ -166,4 +186,73 @@ pub fn is_enabled() -> Fallible<bool> {
     let conn = rt.block_on(zbus::Connection::session())?;
     let proxy = rt.block_on(zbus::Proxy::new(&conn, DEST, PATH, IFACE))?;
     Ok(rt.block_on(proxy.get_property::<bool>(PROP))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::BufRead;
+    use std::time::{Duration, Instant};
+
+    /// A private bus whose `org.a11y.Bus` activation hangs, as the real
+    /// one did at logout: restore must not wait on it.
+    #[test]
+    fn restore_does_not_start_a_bus_that_is_gone() {
+        let dir = std::env::temp_dir().join(format!("muvor-announce-{}", std::process::id()));
+        let services = dir.join("services");
+        std::fs::create_dir_all(&services).unwrap();
+        std::fs::write(
+            services.join("org.a11y.Bus.service"),
+            "[D-BUS Service]\nName=org.a11y.Bus\nExec=/bin/sleep 20\n",
+        )
+        .unwrap();
+        let config = dir.join("bus.conf");
+        std::fs::write(
+            &config,
+            format!(
+                "<busconfig><type>session</type><listen>unix:tmpdir={}</listen>\
+                 <servicedir>{}</servicedir><auth>EXTERNAL</auth>\
+                 <policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/>\
+                 <allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>",
+                dir.display(),
+                services.display()
+            ),
+        )
+        .unwrap();
+        let mut bus = std::process::Command::new("dbus-daemon")
+            .arg(format!("--config-file={}", config.display()))
+            .args(["--nofork", "--print-address"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("dbus-daemon");
+        let mut address = String::new();
+        std::io::BufReader::new(bus.stdout.take().unwrap())
+            .read_line(&mut address)
+            .unwrap();
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let conn = rt
+            .block_on(async {
+                zbus::connection::Builder::address(address.trim())?
+                    .build()
+                    .await
+            })
+            .unwrap();
+        let announce = Announce {
+            rt,
+            conn,
+            owed: Mutex::new(Some(false)),
+        };
+        let start = Instant::now();
+        announce.restore();
+        let took = start.elapsed();
+        bus.kill().unwrap();
+        bus.wait().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(took < Duration::from_secs(5), "restore waited {took:?}");
+        assert!(!announce.owes_restore());
+    }
 }
