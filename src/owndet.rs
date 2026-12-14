@@ -102,7 +102,8 @@ impl Model {
 
 /// Pillow's `resize(..., BILINEAR)` on an RGB image, exactly: the same
 /// coefficients, the same 22-bit fixed point, horizontal pass first, each
-/// pass rounded to 8 bits.
+/// pass rounded to 8 bits. Rows are spread over the cores: on one, a 1080p
+/// screen took 17 ms of the hint's 42 ms model step (plan.md 2026-12-14).
 pub fn resize(src: &Rgb, w: usize, h: usize) -> Rgb {
     let wide = if w == src.w {
         Rgb {
@@ -113,16 +114,20 @@ pub fn resize(src: &Rgb, w: usize, h: usize) -> Rgb {
     } else {
         let (bounds, k) = coeffs(src.w, w);
         let mut pixels = vec![0u8; w * src.h * 3];
-        for y in 0..src.h {
+        by_rows(&mut pixels, w * 3, |y, out| {
             let row = &src.pixels[y * src.w * 3..(y + 1) * src.w * 3];
-            for (x, &(lo, n)) in bounds.iter().enumerate() {
-                let kk = &k[x];
+            for (x, (&(lo, n), kk)) in bounds.iter().zip(&k).enumerate() {
+                let mut sum = [0i64; 3];
+                for (px, &kv) in row[lo * 3..(lo + n) * 3].chunks_exact(3).zip(kk) {
+                    for c in 0..3 {
+                        sum[c] += i64::from(px[c]) * kv;
+                    }
+                }
                 for c in 0..3 {
-                    let s = (0..n).map(|i| i64::from(row[(lo + i) * 3 + c]) * kk[i]);
-                    pixels[(y * w + x) * 3 + c] = clip8(s.sum());
+                    out[x * 3 + c] = clip8(sum[c]);
                 }
             }
-        }
+        });
         Rgb {
             pixels,
             w,
@@ -133,15 +138,40 @@ pub fn resize(src: &Rgb, w: usize, h: usize) -> Rgb {
         return wide;
     }
     let (bounds, k) = coeffs(wide.h, h);
-    let mut pixels = vec![0u8; w * h * 3];
-    for (y, &(lo, n)) in bounds.iter().enumerate() {
-        let kk = &k[y];
-        for x in 0..w * 3 {
-            let s = (0..n).map(|i| i64::from(wide.pixels[(lo + i) * w * 3 + x]) * kk[i]);
-            pixels[y * w * 3 + x] = clip8(s.sum());
+    let stride = w * 3;
+    let mut pixels = vec![0u8; stride * h];
+    by_rows(&mut pixels, stride, |y, out| {
+        let (lo, n) = bounds[y];
+        let mut sum = vec![0i64; stride];
+        for (i, &kv) in k[y].iter().enumerate().take(n) {
+            let row = &wide.pixels[(lo + i) * stride..(lo + i + 1) * stride];
+            for (s, &p) in sum.iter_mut().zip(row) {
+                *s += i64::from(p) * kv;
+            }
         }
-    }
+        for (o, &s) in out.iter_mut().zip(&sum) {
+            *o = clip8(s);
+        }
+    });
     Rgb { pixels, w, h }
+}
+
+/// `f(row index, row)` for every `row_len`-byte row of `out`, the rows split
+/// into one contiguous run per core.
+fn by_rows(out: &mut [u8], row_len: usize, f: impl Fn(usize, &mut [u8]) + Sync) {
+    let rows = out.len() / row_len;
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let per = rows.div_ceil(cores.min(rows).max(1)).max(1);
+    std::thread::scope(|s| {
+        for (run, chunk) in out.chunks_mut(per * row_len).enumerate() {
+            let f = &f;
+            s.spawn(move || {
+                for (r, row) in chunk.chunks_mut(row_len).enumerate() {
+                    f(run * per + r, row);
+                }
+            });
+        }
+    });
 }
 
 const PRECISION_BITS: u32 = 32 - 8 - 2;
