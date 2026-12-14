@@ -34,14 +34,42 @@ pub fn enabled_at(dir: &std::path::Path) -> bool {
     dir.join(MARKER).exists()
 }
 
-/// The trained detector, loaded the first time a hint needs it: loading
-/// starts CUDA, which costs seconds, and a daemon pays that once.
+/// The trained detector. Loading starts CUDA, which costs seconds, and a
+/// daemon pays that once, when its session opens ([`Trained::warmed`]).
 #[derive(Default)]
 pub struct Trained {
     model: Option<owndet::Model>,
 }
 
 impl Trained {
+    /// Loaded and run once now, when the detector is on: the first hint
+    /// after a login otherwise paid ~700 ms for CUDA's start-up (12-14).
+    /// A failure is said and left to the first hint, which retries the load
+    /// and reports it where the user is looking.
+    pub fn warmed() -> Self {
+        let mut t = Self::default();
+        if enabled() {
+            let blank = frame::Rgb {
+                pixels: vec![0; 1920 * 1080 * 3],
+                w: 1920,
+                h: 1080,
+            };
+            if let Err(e) = t.model().and_then(|m| m.detect(&blank)) {
+                println!("owndet: not warmed ({e}); the first hint will load it");
+            }
+        }
+        t
+    }
+
+    fn model(&mut self) -> Result<&mut owndet::Model, String> {
+        match self.model {
+            Some(ref mut m) => Ok(m),
+            None => Ok(self.model.insert(owndet::Model::load(
+                &owndet::dir().ok_or("owndet: HOME is not set")?,
+            )?)),
+        }
+    }
+
     /// Every box in `rgb`, a frame whose top-left is at `origin` on screen
     /// and which holds `scale` image pixels per logical pixel.
     pub fn ask(
@@ -50,13 +78,7 @@ impl Trained {
         origin: (i32, i32),
         scale: f64,
     ) -> Result<Vec<Found>, String> {
-        let model = match &mut self.model {
-            Some(m) => m,
-            None => self.model.insert(owndet::Model::load(
-                &owndet::dir().ok_or("owndet: HOME is not set")?,
-            )?),
-        };
-        let boxes = model.detect(rgb)?;
+        let boxes = self.model()?.detect(rgb)?;
         Ok(found(&boxes, origin, scale))
     }
 }

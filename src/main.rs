@@ -2836,7 +2836,7 @@ pub struct Session {
     mapping: Option<geom::Mapping>,
     /// Hints served. `0` means the next one pays for the calibration.
     hints: u64,
-    /// The `detector-only` model, loaded by the first hint that needs it.
+    /// The `detector-only` model, warmed when the session opens.
     trained: omni::Trained,
 }
 
@@ -2848,7 +2848,7 @@ impl Session {
             client: Client::connect()?,
             mapping: None,
             hints: 0,
-            trained: omni::Trained::default(),
+            trained: omni::Trained::warmed(),
         })
     }
 
