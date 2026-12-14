@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """webtest_probe: how sure each detector is of each webtest target, with no desktop (plan.md PHASE 5).
 
-    ~/.local/share/muvor/render/venv/bin/python tools/webtest_probe.py OUT MODEL.onnx... [--cut C]
+    ~/.local/share/muvor/render/venv/bin/python tools/webtest_probe.py OUT MODEL.onnx... [--cut C] [--tiles]
 
 Renders tools/webtest.html headless at the kiosk's 1920x1080, writes
 OUT/webtest.png and OUT/webtest.targets (`id x y w h` per `[data-t]`
@@ -10,6 +10,10 @@ preprocessing, on CUDA) and prints each target's best confidence per model:
 the surest box whose click lands on the target. Below the cut, the live
 webtest cannot hint it. Headless Chromium is not LibreWolf, so this is a
 gate before the live webtest, never instead of it.
+
+--tiles adds detpredict's native-resolution tile pass: each tile is its own
+clipped screenshot, run through the same `muvor owndet`, and only its small
+boxes join (plan.md "Tile pass").
 
 A target inside a <label> is the label: a click on the text ticks the box.
 """
@@ -20,11 +24,14 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from detpredict import dedupe, from_tile, tiles  # noqa: E402
 from detscore import centre, holds, read_boxes  # noqa: E402
 
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "webtest.html")
 VIEWPORT = (1920, 1080)
 OWNDET = os.path.expanduser("~/.local/share/muvor/owndet")
+INPUT = (960, 960)  # the model's (h, w); every exported model so far is 960
+TILES = tiles(*VIEWPORT, INPUT)
 
 TARGETS_JS = """[...document.querySelectorAll('[data-t]')].map(e => {
   const r = (e.closest('label') || e).getBoundingClientRect();
@@ -45,7 +52,11 @@ def best(targets, boxes):
     return out
 
 
-def render(out):
+def tile_name(i):
+    return f"tile{i}"
+
+
+def render(out, with_tiles):
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
@@ -54,6 +65,11 @@ def render(out):
         page.goto("file://" + PAGE, wait_until="load")
         page.wait_for_timeout(500)
         page.screenshot(path=os.path.join(out, "webtest.png"))
+        if with_tiles:
+            os.makedirs(os.path.join(out, "tiles"), exist_ok=True)
+            for i, (x0, y0, x1, y1) in enumerate(TILES):
+                page.screenshot(path=os.path.join(out, "tiles", tile_name(i) + ".png"),
+                                clip={"x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0})
         targets = page.evaluate(TARGETS_JS)
         browser.close()
     with open(os.path.join(out, "webtest.targets"), "w") as f:
@@ -72,24 +88,38 @@ def daemon_env():
     return lib[0]
 
 
-def predict(model, out, lib):
+def owndet(model, src, dst, lib):
     """`muvor owndet` loads $HOME/.local/share/muvor/owndet/model.onnx, so give
     it a HOME where that is MODEL and the runtime is the real one."""
-    stem = os.path.splitext(os.path.basename(model))[0]
-    dst = os.path.join(out, stem)
     with tempfile.TemporaryDirectory() as home:
         d = os.path.join(home, ".local/share/muvor/owndet")
         os.makedirs(d)
         os.symlink(os.path.abspath(model), os.path.join(d, "model.onnx"))
         os.symlink(os.path.join(OWNDET, "ort"), os.path.join(d, "ort"))
         env = dict(os.environ, HOME=home, LD_LIBRARY_PATH=lib)
-        subprocess.run(["muvor", "owndet", out, dst], env=env, check=True, capture_output=True)
-    return stem, read_boxes(os.path.join(dst, "webtest.boxes"), 5)
+        subprocess.run(["muvor", "owndet", src, dst], env=env, check=True, capture_output=True)
+
+
+def predict(model, out, lib, with_tiles):
+    stem = os.path.splitext(os.path.basename(model))[0]
+    dst = os.path.join(out, stem)
+    owndet(model, out, dst, lib)
+    boxes = read_boxes(os.path.join(dst, "webtest.boxes"), 5)
+    if with_tiles:
+        owndet(model, os.path.join(out, "tiles"), os.path.join(dst, "tiles"), lib)
+        for i, t in enumerate(TILES):
+            part = read_boxes(os.path.join(dst, "tiles", tile_name(i) + ".boxes"), 5)
+            boxes += from_tile(part, t, *VIEWPORT)
+        boxes = dedupe(boxes)
+    return stem, boxes
 
 
 def main(argv):
     args = argv[1:]
     cut = 0.25
+    with_tiles = "--tiles" in args
+    if with_tiles:
+        args.remove("--tiles")
     if "--cut" in args:
         i = args.index("--cut")
         cut = float(args[i + 1])
@@ -98,9 +128,9 @@ def main(argv):
         raise SystemExit(__doc__)
     out, models = args[0], args[1:]
     os.makedirs(out, exist_ok=True)
-    targets = render(out)
+    targets = render(out, with_tiles)
     lib = daemon_env()
-    results = [(stem, best(targets, boxes)) for stem, boxes in (predict(m, out, lib) for m in models)]
+    results = [(stem, best(targets, boxes)) for stem, boxes in (predict(m, out, lib, with_tiles) for m in models)]
     print(f"best confidence per webtest target; * = below the cut {cut}")
     print(f"{'target':<14}" + "".join(f"{s:>18}" for s, _ in results))
     for tid, *_ in targets:
