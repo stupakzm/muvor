@@ -2,7 +2,7 @@
 """detpredict: run a trained D-FINE checkpoint over screens, write detscore's `.boxes`.
 
     ~/.local/share/muvor/dfine/venv/bin/python tools/detpredict.py \\
-        CHECKPOINT IMG_DIR PRED_DIR [--config C] [--tiles]
+        CHECKPOINT IMG_DIR PRED_DIR [--config C] [--tiles [--gate G]]
 
 One `<name>.boxes` per `<name>.png` in IMG_DIR: `x y w h conf`, image px, every
 box the model returns above 0.01 after `dedupe` — the confidence cut belongs
@@ -13,8 +13,9 @@ copy dettrain.sh put in the checkout.
 **--tiles** adds a second pass at the screen's own resolution: the model's input
 halves a 1920 px screen, so a 14 px radio reaches it as 7 px (plan.md PHASE 5).
 Overlapping tiles of the input size are run one by one, and only their small
-boxes (longer side <= SMALL) join the whole-screen pass's. A measurement first:
-every tile runs, no busy-area gate yet.
+boxes (longer side <= SMALL) join the whole-screen pass's. **--gate G** runs
+only tiles that are busy but unclaimed: more than G of their pixels are edges
+no whole-screen box already holds (`unclaimed`). G = 0 runs every tile.
 """
 
 import argparse
@@ -111,6 +112,37 @@ def from_tile(boxes, tile, w, h):
     return out
 
 
+CLAIM = 0.25  # a whole-screen box this sure has already answered for what is under it
+CONTAINER = 100  # a box longer than this is a card or panel: what is inside it is still open
+STEP = 24  # a grey step this large between neighbours is an edge
+
+
+def edges(grey):
+    """Boolean edge map of a 2-D grey array: a step of STEP to the right or below."""
+    import numpy as np
+
+    g = grey.astype(np.int16)
+    e = np.zeros(g.shape, bool)
+    e[:, :-1] |= abs(g[:, 1:] - g[:, :-1]) >= STEP
+    e[:-1, :] |= abs(g[1:, :] - g[:-1, :]) >= STEP
+    return e
+
+
+def unclaimed(edge, boxes):
+    """`edge` with every pixel under a sure, non-container box cleared."""
+    e = edge.copy()
+    for x, y, w, h, c in boxes:
+        if c >= CLAIM and max(w, h) <= CONTAINER:
+            e[max(y, 0):y + h, max(x, 0):x + w] = False
+    return e
+
+
+def busy(open_edges, tile, gate):
+    """Whether a tile has more than `gate` of its pixels as unclaimed edges."""
+    x0, y0, x1, y1 = tile
+    return open_edges[y0:y1, x0:x1].mean() > gate
+
+
 def input_size(yaml_cfg):
     """The (h, w) the model was trained at: a checkpoint fed any other size
     fails on its position embedding, so the size belongs to the config."""
@@ -139,8 +171,10 @@ def main(argv):
     ap.add_argument("pred_dir")
     ap.add_argument("--config", default=os.path.join(DFINE, "configs/dfine/custom/muvor_s.yml"))
     ap.add_argument("--tiles", action="store_true", help="add the small boxes of a native-resolution tile pass")
+    ap.add_argument("--gate", type=float, default=0.0, help="with --tiles: run a tile only above this unclaimed-edge share")
     a = ap.parse_args(argv)
     sys.path.insert(0, DFINE)
+    import numpy as np
     import torch
     import torchvision.transforms as T
     from PIL import Image
@@ -160,6 +194,7 @@ def main(argv):
     # the device, forward, postprocess; not the PNG decode, which the shell's
     # capture path owns (phase 4). The first call warms CUDA and is not kept.
     times = []
+    ran = 0
     with torch.no_grad():
         for name in names:
             im = Image.open(os.path.join(a.img_dir, name + ".png")).convert("RGB")
@@ -169,7 +204,10 @@ def main(argv):
             found = detect(im)
             if a.tiles:
                 w, h = im.size
-                for t in tiles(w, h, size):
+                open_edges = unclaimed(edges(np.asarray(im.convert("L"))), found)
+                run = [t for t in tiles(w, h, size) if busy(open_edges, t, a.gate)]
+                ran += len(run)
+                for t in run:
                     found += from_tile(detect(im.crop(t)), t, w, h)
                 found = dedupe(found)
             sync()
@@ -177,7 +215,7 @@ def main(argv):
             with open(os.path.join(a.pred_dir, name + ".boxes"), "w") as f:
                 for b in found:
                     f.write("%d %d %d %d %.3f\n" % b)
-    print(f"{len(names)} screens -> {a.pred_dir}")
+    print(f"{len(names)} screens -> {a.pred_dir}" + (f", {ran / len(names):.2f} tiles a screen" if a.tiles else ""))
     kept = sorted(times[1:])
     if kept:
         print(f"model time on {device}: median {kept[len(kept) // 2] * 1000:.1f} ms, "

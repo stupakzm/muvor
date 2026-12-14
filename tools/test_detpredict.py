@@ -5,7 +5,9 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from detpredict import SEAM, SMALL, dedupe, from_tile, input_size, tiles, to_boxes  # noqa: E402
+import numpy as np  # noqa: E402
+
+from detpredict import SEAM, SMALL, busy, dedupe, edges, from_tile, input_size, tiles, to_boxes, unclaimed  # noqa: E402,E501  # noqa: E402
 
 BUTTON = (100, 100, 40, 20, 0.9)
 
@@ -59,5 +61,23 @@ assert got == [(580, 188, 14, 14, 0.4)], got
 assert from_tile([(100, 100, SMALL, 10, 0.5)], mid, 1920, 1048) == [(580, 188, SMALL, 10, 0.5)]
 # At the screen's own border nothing is cut, so the box stays.
 assert from_tile([(0, 0, 14, 14, 0.5)], (0, 0, 960, 960), 1920, 1048) == [(0, 0, 14, 14, 0.5)]
+
+# The gate: a flat screen has no edges; a 14 px square on it has its outline.
+flat = np.full((100, 200), 200, np.uint8)
+assert not edges(flat).any()
+dot = flat.copy()
+dot[40:54, 140:154] = 40
+e = edges(dot)
+assert e[40:54, 139:154].any() and not e[:, :100].any()
+# A sure small box over it claims it; an unsure one, or a container around
+# it, does not; the tile over it is busy only while something is unclaimed.
+left, right = (0, 0, 100, 100), (100, 0, 200, 100)
+assert busy(e, right, 0.0) and not busy(e, left, 0.0)
+assert not unclaimed(e, [(138, 38, 18, 18, 0.9)]).any()
+assert unclaimed(e, [(138, 38, 18, 18, 0.1)]).any()
+assert unclaimed(e, [(99, 0, 101, 100, 0.9)]).any()
+# The gate is a share of the tile's pixels.
+share = e[0:100, 100:200].mean()
+assert busy(e, right, share * 0.9) and not busy(e, right, share)
 
 print("detpredict: ok")
