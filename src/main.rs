@@ -10,6 +10,7 @@ mod geom;
 mod ipc;
 mod omni;
 mod owndet;
+mod road;
 mod service;
 mod shell;
 
@@ -1708,22 +1709,8 @@ fn assemble(
     if go_deep {
         let t = std::time::Instant::now();
         let areas: Vec<Rect> = panes.iter().map(|p| p.area).collect();
-        let (luma, rgb, origin, scale) = match cast_covering(&areas) {
-            Ok(c) => {
-                t_deep_parts[0] = t.elapsed();
-                road = "ScreenCast, raw".to_owned();
-                let luma = frame::luma_from_rgb(&c.rgb, c.origin);
-                (luma, only.then_some(c.rgb), c.origin, 1.0)
-            }
-            Err(why) => {
-                let shot = shell.capture()?;
-                t_deep_parts[0] = t.elapsed();
-                road = format!("the shell's PNG, over the bus ({why})");
-                let (luma, rgb) = decode(&shot.png, (shot.x, shot.y), only)?;
-                (luma, rgb, (shot.x, shot.y), shot.scale)
-            }
-        };
-        t_deep_parts[1] = t.elapsed() - t_deep_parts[0];
+        let (luma, rgb, origin, scale) =
+            capture(shell, &areas, only, &mut road, &mut t_deep_parts)?;
         let params = muvor_core::Params::for_scale(scale);
         let model = match rgb {
             Some(rgb) => {
@@ -2176,6 +2163,64 @@ fn decode(
     } else {
         frame::decode(png, origin).map(|l| (l, None))
     }
+}
+
+/// A capture: luma, RGB when the model reads it, the image's origin on
+/// screen and its image pixels per logical pixel.
+type Captured = (frame::Luma, Option<frame::Rgb>, (i32, i32), f64);
+
+/// The screen for the detector, by the road the user set (README
+/// "Capture") or the first fallback that works. `road` says which was taken
+/// and why the ones before it were not; `parts` gets capture and decode time.
+fn capture(
+    shell: &shell::Shell,
+    areas: &[Rect],
+    model: bool,
+    road: &mut String,
+    parts: &mut [std::time::Duration; 3],
+) -> Result<Captured, Box<dyn std::error::Error>> {
+    let t = std::time::Instant::now();
+    let mut passed = Vec::new();
+    for r in road::setting().and_fallbacks() {
+        let got = match r {
+            road::Road::Strips(n) => match shell.capture_raw(n) {
+                Ok(Some(raw)) => {
+                    parts[0] = t.elapsed();
+                    let rgb = frame::rgb_from_strips(&raw.strips, raw.px.0, raw.px.1)?;
+                    *road = format!("the shell's screenshot, {n} strips, raw");
+                    let luma = frame::luma_from_rgb(&rgb, raw.origin);
+                    Ok((luma, model.then_some(rgb), raw.origin, raw.scale))
+                }
+                Ok(None) => Err("the extension is older than v18".to_owned()),
+                Err(e) => Err(e.to_string()),
+            },
+            road::Road::Cast => cast_covering(areas).map(|c| {
+                parts[0] = t.elapsed();
+                *road = "ScreenCast, raw".to_owned();
+                let luma = frame::luma_from_rgb(&c.rgb, c.origin);
+                (luma, model.then_some(c.rgb), c.origin, 1.0)
+            }),
+            // The last road: its failure is the hint's.
+            road::Road::Png => {
+                let shot = shell.capture()?;
+                parts[0] = t.elapsed();
+                *road = "the shell's PNG, over the bus".to_owned();
+                let (luma, rgb) = decode(&shot.png, (shot.x, shot.y), model)?;
+                Ok((luma, rgb, (shot.x, shot.y), shot.scale))
+            }
+        };
+        match got {
+            Ok(frame) => {
+                parts[1] = t.elapsed() - parts[0];
+                if !passed.is_empty() {
+                    *road = format!("{road} ({})", passed.join("; "));
+                }
+                return Ok(frame);
+            }
+            Err(why) => passed.push(format!("{r:?}: {why}")),
+        }
+    }
+    Err(format!("no capture road: {}", passed.join("; ")).into())
 }
 
 /// A ScreenCast frame, when it can stand in for the shell's capture: every

@@ -24,5 +24,33 @@
         a second layout is installed.
       </description>
     </key>
+    <key name="capture" type="s">
+      <choices>
+        <choice value="strips"/>
+        <choice value="cast"/>
+        <choice value="png"/>
+      </choices>
+      <default>'strips'</default>
+      <summary>How muvor captures the screen for the detector</summary>
+      <description>
+        strips: the shell's screenshot, encoded in capture-strips pieces at
+        once (extension v18), raw pixels, no screen-sharing icon.
+        cast: mutter's ScreenCast, raw; GNOME shows its screen-sharing icon
+        for the length of each capture.
+        png: the shell's screenshot as one PNG; the slowest.
+        Each falls back to the ones after it when it cannot be used.
+        Read by the muvor daemon on every hint. README "Capture" has the
+        timings, measured on one machine only.
+      </description>
+    </key>
+    <key name="capture-strips" type="i">
+      <range min="1" max="64"/>
+      <default>16</default>
+      <summary>Strips the screen is split into for capture = 'strips'</summary>
+      <description>
+        More strips encode in parallel on more CPU cores; past the number
+        of cores they stop helping. 16 was best on a 12-core machine.
+      </description>
+    </key>
   </schema>
 </schemalist>

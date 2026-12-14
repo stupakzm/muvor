@@ -104,6 +104,25 @@ pub fn decode_both(png: &[u8], origin: (i32, i32)) -> Result<(Luma, Rgb), String
     Ok((luma, Rgb { pixels, w, h }))
 }
 
+/// One RGB frame from RGBA strips laid top to bottom, `w` pixels wide and
+/// `h` tall in all (the shell's raw capture, extension v18). Alpha is
+/// dropped as [`decode_rgb`] drops it. Strips that do not add up to the
+/// frame are an error, never a frame with a seam in it.
+pub fn rgb_from_strips(strips: &[Vec<u8>], w: usize, h: usize) -> Result<Rgb, String> {
+    let bytes: usize = strips.iter().map(Vec::len).sum();
+    if bytes != w * h * 4 || strips.iter().any(|s| s.len() % (w * 4).max(1) != 0) {
+        return Err(format!(
+            "raw capture: {} strips of {bytes} bytes for {w}x{h} RGBA",
+            strips.len()
+        ));
+    }
+    let pixels = strips
+        .iter()
+        .flat_map(|s| s.chunks_exact(4).flat_map(|px| [px[0], px[1], px[2]]))
+        .collect();
+    Ok(Rgb { pixels, w, h })
+}
+
 /// Luma of a frame that arrived as RGB (the ScreenCast road, `cast.rs`),
 /// with the same weights as a decoded PNG's.
 pub fn luma_from_rgb(rgb: &Rgb, origin: (i32, i32)) -> Luma {
@@ -127,6 +146,27 @@ fn luma_of(buf: &[u8], w: usize, h: usize, channels: usize, origin: (i32, i32)) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strips_join_into_the_frame_the_png_would_give() {
+        // A 2x3 RGBA image, split 1 row + 2 rows, joins to the same RGB a
+        // PNG of the whole image decodes to.
+        let px: Vec<u8> = (0..2 * 3 * 4).map(|v| v as u8).collect();
+        let (top, rest) = px.split_at(2 * 4);
+        let joined = rgb_from_strips(&[top.to_vec(), rest.to_vec()], 2, 3).unwrap();
+        let whole = decode_rgb(&rgba_png(2, 3, &px)).unwrap();
+        assert_eq!((joined.w, joined.h), (2, 3));
+        assert_eq!(joined.pixels, whole.pixels);
+    }
+
+    #[test]
+    fn strips_that_do_not_make_the_frame_are_refused() {
+        let row = vec![0u8; 2 * 4];
+        // One row short.
+        assert!(rgb_from_strips(&[row.clone(), row.clone()], 2, 3).is_err());
+        // Right total, but a strip ends inside a row.
+        assert!(rgb_from_strips(&[vec![0; 12], vec![0; 12]], 2, 3).is_err());
+    }
 
     /// Encode a tiny RGBA PNG so the decoder can be tested without a
     /// compositor. `png` is already a dependency; using its encoder here

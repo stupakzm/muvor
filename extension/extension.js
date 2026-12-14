@@ -239,6 +239,13 @@ const IFACE = `
       <arg type="(iiii)" direction="out" name="area"/>
       <arg type="d" direction="out" name="scale"/>
     </method>
+    <method name="CaptureRaw">
+      <arg type="i" direction="in" name="strips"/>
+      <arg type="aay" direction="out" name="rgba"/>
+      <arg type="(iiii)" direction="out" name="area"/>
+      <arg type="(ii)" direction="out" name="pixels"/>
+      <arg type="d" direction="out" name="scale"/>
+    </method>
     <method name="CaptureArea">
       <arg type="(iiii)" direction="in" name="rect"/>
       <arg type="ay" direction="out" name="png"/>
@@ -1051,6 +1058,59 @@ export default class MuvorExtension extends Extension {
      *  PNG costs 120-350 ms to encode, by content (measured 12-14). */
     CaptureAreaAsync([[x, y, w, h]], invocation) {
         this._captureRect(x, y, w, h, invocation);
+    }
+
+    /** The whole stage as raw RGBA, in `strips` horizontal strips, top
+     *  first (v18). `Shell.Screenshot` can only hand pixels over through a
+     *  PNG encode it runs on a worker thread, with no options; a whole
+     *  1080p frame costs 120-350 ms. Strips are encoded side by side, so
+     *  the wait is the slowest strip's: 1280x720 went from ~85 ms to ~30
+     *  at 16 strips (12 cores, nested shell, 12-14). The PNG is thrown
+     *  away; each strip's pixbuf gives its pixels, which are the PNG's
+     *  exactly. How many strips is muvor's setting, not this file's. */
+    CaptureRawAsync([strips], invocation) {
+        const fail = e => invocation.return_error_literal(
+            Gio.DBusError, Gio.DBusError.FAILED, `capture: ${e}`);
+        new Shell.Screenshot().screenshot_stage_to_content((src, res) => {
+            try {
+                const [content] = src.screenshot_stage_to_content_finish(res);
+                const tex = content.get_texture();
+                const w = tex.get_width(), h = tex.get_height();
+                const n = Math.max(1, Math.min(strips, h));
+                const parts = new Array(n);
+                let left = n, failed = false;
+                for (let i = 0; i < n; i++) {
+                    const y0 = Math.floor(i * h / n), y1 = Math.floor((i + 1) * h / n);
+                    const sink = Gio.MemoryOutputStream.new_resizable();
+                    Shell.Screenshot.composite_to_stream(tex, 0, y0, w, y1 - y0, 1, null, 0, 0, 1, sink, (_s, r) => {
+                        if (failed)
+                            return;
+                        try {
+                            const pix = Shell.Screenshot.composite_to_stream_finish(r);
+                            if (pix.get_n_channels() !== 4 || pix.get_rowstride() !== w * 4)
+                                throw new Error(`strip ${i}: ${pix.get_n_channels()} channels, stride ${pix.get_rowstride()}`);
+                            parts[i] = pix.read_pixel_bytes();
+                        } catch (e) {
+                            failed = true;
+                            fail(e);
+                            return;
+                        }
+                        if (--left > 0)
+                            return;
+                        const display = global.display;
+                        invocation.return_value(GLib.Variant.new_tuple([
+                            GLib.Variant.new_array(new GLib.VariantType('ay'), parts.map(b =>
+                                GLib.Variant.new_from_bytes(new GLib.VariantType('ay'), b, true))),
+                            new GLib.Variant('(iiii)', [0, 0, global.stage.width, global.stage.height]),
+                            new GLib.Variant('(ii)', [w, h]),
+                            GLib.Variant.new_double(display.get_monitor_scale(display.get_primary_monitor())),
+                        ]));
+                    });
+                }
+            } catch (e) {
+                fail(e);
+            }
+        });
     }
 
     _captureRect(x, y, w, h, invocation) {

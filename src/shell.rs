@@ -173,6 +173,20 @@ pub struct Frame {
     pub scale: f64,
 }
 
+/// `CaptureRaw`'s reply: strips, area, pixel size, scale.
+type RawReply = (Vec<Vec<u8>>, (i32, i32, i32, i32), (i32, i32), f64);
+
+/// The whole stage as raw RGBA strips, top first (extension v18).
+pub struct RawFrame {
+    pub strips: Vec<Vec<u8>>,
+    /// The image's size in pixels; the strips together hold `w * h * 4` bytes.
+    pub px: (usize, usize),
+    /// Where the image's `0,0` is in screen coordinates.
+    pub origin: (i32, i32),
+    /// Image pixels per logical pixel, as [`Frame::scale`].
+    pub scale: f64,
+}
+
 /// What ended a hint session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
@@ -627,6 +641,27 @@ impl Shell {
             h,
             scale,
         })
+    }
+
+    /// The whole stage, raw, its PNG encode split over `strips` strips that
+    /// the shell encodes side by side (extension v18; README "Capture").
+    /// `None` from an older extension.
+    pub fn capture_raw(&self, strips: u32) -> Result<Option<RawFrame>, Error> {
+        if !self.version_at_least(18) {
+            return Ok(None);
+        }
+        let n = i32::try_from(strips).unwrap_or(i32::MAX);
+        let reply = self.call_for("CaptureRaw", &(n,), CAPTURE_TIMEOUT)?;
+        let (strips, (x, y, _, _), (w, h), scale): RawReply = reply
+            .body()
+            .deserialize()
+            .map_err(|e| Error::Bus(format!("CaptureRaw reply: {e}")))?;
+        Ok(Some(RawFrame {
+            strips,
+            px: (w.max(0) as usize, h.max(0) as usize),
+            origin: (x, y),
+            scale,
+        }))
     }
 
     /// One rectangle of the screen, in screen coordinates (extension v17):

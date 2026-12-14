@@ -96,6 +96,63 @@ Two modes:
 Detection is the one worth having, and the one the architecture is built
 around.
 
+## Capture
+
+When muvor runs its detector, it needs the screen's pixels, and on GNOME
+Wayland getting them is most of a hint's wait. There are three ways to get
+them, and a setting picks one:
+
+| `capture` | how | screen-sharing icon |
+|---|---|---|
+| `strips` (default) | the shell's screenshot, split into `capture-strips` horizontal strips that are encoded at the same time; muvor receives raw pixels | none |
+| `cast` | mutter's ScreenCast, one short session per capture, raw | shown for the length of each capture |
+| `png` | the shell's screenshot as a single PNG | none |
+
+If the chosen way can't be used (for example, an extension older than v18
+has no `strips`), muvor falls back to the next one in the table.
+`muvor hint --measure` prints which way it took, and why it skipped any
+before it.
+
+**Why strips are faster.** The shell can hand over pixels only by encoding
+a PNG, with no options, and the encode dominates the time. Each strip is
+encoded on its own worker thread, so the wait is the slowest strip's, not
+the whole screen's. The pixels muvor gets are identical to the single
+PNG's, so detection results don't change.
+
+**Measured on one machine only:** Intel i5-11400H (12 threads), RTX 3060
+Laptop, GNOME Shell 48.7, in a 1280×720 nested shell (`tools/nested-shell.sh`):
+
+| capture | time, including the D-Bus transfer |
+|---|---|
+| `png` | 81–86 ms |
+| `strips`, 2 | ~56 ms |
+| `strips`, 4 | ~44 ms |
+| `strips`, 8 | 32–41 ms |
+| `strips`, 16 | 28–32 ms |
+| `strips`, 32 | 27–28 ms |
+| `cast`, at 1920×1080 on the real session | 40–90 ms |
+
+**Your numbers may differ.** The gain comes from parallel encoding, so it
+scales with CPU cores: with fewer cores, more strips stop helping sooner,
+and a few strips may be all that is worth having. A 1080p screen has 2.25×
+the pixels of the measured one. Screen content matters too: a busy or
+moving screen encodes slower than a flat one. Strips beyond the number of
+CPU threads mostly add overhead. Try a few values with `muvor hint
+--measure` and keep the fastest.
+
+Change it with `gsettings` (the schema ships with the extension, so give
+its directory):
+
+```bash
+S=~/.local/share/gnome-shell/extensions/muvor@muvor.local/schemas
+gsettings --schemadir $S set org.gnome.shell.extensions.muvor capture strips   # or cast, png
+gsettings --schemadir $S set org.gnome.shell.extensions.muvor capture-strips 8 # 1-64
+```
+
+The daemon reads the setting on every hint (~2 ms), so no restart is
+needed. The click check before each click still uses a small PNG of just
+the target's rectangle (a few ms), whatever the setting.
+
 ## Requirements
 
 - Linux with GNOME on Wayland
