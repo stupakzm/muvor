@@ -4,6 +4,7 @@
 //! a live daemon and to report why the setup is not ready when it is not.
 
 mod announce;
+mod cast;
 mod frame;
 mod geom;
 mod ipc;
@@ -99,6 +100,7 @@ muvor 0.1.0
   muvor detect --dry-run      ... everything but the injection
   muvor detect --after <secs> wait first, to focus another window
   muvor owndet <png dir> <out dir>
+  muvor cast                     time five ScreenCast frames (the raw capture road)
                               the trained detector over every PNG, one
                               `.boxes` per screen as tools/detscore.py
                               reads them: the in-process model, scored
@@ -220,6 +222,7 @@ fn run(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
         Some("sample") => sample_cmd(&rest[1..]),
         Some("detect") => detect_cmd(&rest[1..]),
         Some("owndet") => owndet_cmd(&rest[1..]),
+        Some("cast") => cast_cmd(),
         Some("free") => free_cmd(&rest[1..]),
         Some("motion") => motion_cmd(&rest[1..]),
         _ => {
@@ -1007,6 +1010,25 @@ fn drift_between(a: &muvor_atspi::Scan, b: &muvor_atspi::Scan) -> Vec<String> {
 /// target, so putting this on the hotkey path would break §5.2's budget for
 /// every window, including the ones AT-SPI already explains perfectly.
 /// What that costs is a decision, and it is not this increment's.
+/// Five ScreenCast grabs, each a whole session: what a hint would pay.
+fn cast_cmd() -> Result<(), Box<dyn std::error::Error>> {
+    for _ in 0..5 {
+        let t = std::time::Instant::now();
+        let shot = cast::grab()?;
+        println!(
+            "cast {:>6.1} ms  {}x{} at {},{}  (monitor {}x{} logical)",
+            t.elapsed().as_secs_f64() * 1000.0,
+            shot.rgb.w,
+            shot.rgb.h,
+            shot.origin.0,
+            shot.origin.1,
+            shot.logical.0,
+            shot.logical.1
+        );
+    }
+    Ok(())
+}
+
 fn owndet_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     let [src, dst] = args else {
         return Err("usage: muvor owndet <png dir> <out dir>".into());
@@ -1607,6 +1629,8 @@ struct Assembly {
     /// The parts of `t_deep` that cost: the shell's capture (PNG encode and
     /// the bus), the one PNG decode, and the model.
     t_deep_parts: [std::time::Duration; 3],
+    /// Which capture road `t_deep_parts[0]` timed, and why not the fast one.
+    road: String,
     t_label: std::time::Duration,
 }
 
@@ -1680,17 +1704,31 @@ fn assemble(
     let mut cv_pane: Vec<usize> = Vec::new();
     let mut t_deep = std::time::Duration::ZERO;
     let mut t_deep_parts = [std::time::Duration::ZERO; 3];
+    let mut road = String::new();
     if go_deep {
         let t = std::time::Instant::now();
-        let shot = shell.capture()?;
-        t_deep_parts[0] = t.elapsed();
-        let (luma, rgb) = decode(&shot.png, (shot.x, shot.y), only)?;
+        let areas: Vec<Rect> = panes.iter().map(|p| p.area).collect();
+        let (luma, rgb, origin, scale) = match cast_covering(&areas) {
+            Ok(c) => {
+                t_deep_parts[0] = t.elapsed();
+                road = "ScreenCast, raw".to_owned();
+                let luma = frame::luma_from_rgb(&c.rgb, c.origin);
+                (luma, only.then_some(c.rgb), c.origin, 1.0)
+            }
+            Err(why) => {
+                let shot = shell.capture()?;
+                t_deep_parts[0] = t.elapsed();
+                road = format!("the shell's PNG, over the bus ({why})");
+                let (luma, rgb) = decode(&shot.png, (shot.x, shot.y), only)?;
+                (luma, rgb, (shot.x, shot.y), shot.scale)
+            }
+        };
         t_deep_parts[1] = t.elapsed() - t_deep_parts[0];
-        let params = muvor_core::Params::for_scale(shot.scale);
+        let params = muvor_core::Params::for_scale(scale);
         let model = match rgb {
             Some(rgb) => {
                 let m = std::time::Instant::now();
-                let found = trained.ask(&rgb, (shot.x, shot.y), shot.scale)?;
+                let found = trained.ask(&rgb, origin, scale)?;
                 t_deep_parts[2] = m.elapsed();
                 Some(found)
             }
@@ -1859,6 +1897,7 @@ fn assemble(
         deep: go_deep,
         t_deep,
         t_deep_parts,
+        road,
         t_label,
     })
 }
@@ -2137,6 +2176,27 @@ fn decode(
     } else {
         frame::decode(png, origin).map(|l| (l, None))
     }
+}
+
+/// A ScreenCast frame, when it can stand in for the shell's capture: every
+/// pane inside it, at scale 1 (a scaled frame's pixels are not the logical
+/// pixels clicks are made in). The error says why not, for `--measure`.
+fn cast_covering(areas: &[Rect]) -> Result<cast::Shot, String> {
+    let c = cast::grab()?;
+    if c.logical != (c.rgb.w as i32, c.rgb.h as i32) {
+        return Err(format!(
+            "scaled: {}x{} px for {}x{}",
+            c.rgb.w, c.rgb.h, c.logical.0, c.logical.1
+        ));
+    }
+    let b = Rect::new(c.origin.0, c.origin.1, c.logical.0, c.logical.1);
+    if let Some(a) = areas.iter().find(|a| clip(**a, b) != **a) {
+        return Err(format!(
+            "a window at {},{} {}x{} is off the monitor",
+            a.x, a.y, a.w, a.h
+        ));
+    }
+    Ok(c)
 }
 
 /// `r` clipped into `bounds`.
@@ -3183,6 +3243,7 @@ fn hint(
     let mut hints = std::mem::take(&mut asm.hints);
     let (go_deep, t_deep, t_label) = (asm.deep, asm.t_deep, asm.t_label);
     let t_deep_parts = asm.t_deep_parts;
+    let road = std::mem::take(&mut asm.road);
 
     // **The keyboard is one stream from here to the end of movement mode.**
     //
@@ -3260,14 +3321,10 @@ fn hint(
             if cv.len() == 1 { "" } else { "s" }
         );
         let [cap, dec, model] = t_deep_parts;
+        say!(out, "    capture      {:>6.2}   {road}", ms(cap));
         say!(
             out,
-            "    capture      {:>6.2}   the shell's PNG, over the bus",
-            ms(cap)
-        );
-        say!(
-            out,
-            "    decode       {:>6.2}   PNG -> luma (+ RGB for the model), one read",
+            "    decode       {:>6.2}   -> luma (+ RGB for the model)",
             ms(dec)
         );
         say!(

@@ -32,6 +32,7 @@ png = { version = "0.18", default-features = false }
 # this machine has. load-dynamic: the runtime and its CUDA provider are
 # found at run time (owndet::dir), not linked, so a build needs no GPU.
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["load-dynamic", "cuda", "std"] }
+pipewire = "0.10"
 
 [lints]
 workspace = true

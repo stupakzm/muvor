@@ -104,6 +104,12 @@ pub fn decode_both(png: &[u8], origin: (i32, i32)) -> Result<(Luma, Rgb), String
     Ok((luma, Rgb { pixels, w, h }))
 }
 
+/// Luma of a frame that arrived as RGB (the ScreenCast road, `cast.rs`),
+/// with the same weights as a decoded PNG's.
+pub fn luma_from_rgb(rgb: &Rgb, origin: (i32, i32)) -> Luma {
+    luma_of(&rgb.pixels, rgb.w, rgb.h, 3, origin)
+}
+
 fn luma_of(buf: &[u8], w: usize, h: usize, channels: usize, origin: (i32, i32)) -> Luma {
     let mut pixels = vec![0u8; w * h];
     for (out, px) in pixels.iter_mut().zip(buf.chunks_exact(channels)) {
@@ -185,6 +191,16 @@ mod tests {
         );
         assert_eq!(rgb.pixels, decode_rgb(&png).expect("decodes").pixels);
         assert_eq!((rgb.w, rgb.h), (2, 2));
+    }
+
+    #[test]
+    fn rgb_frames_weigh_like_png_frames() {
+        let px = [10u8, 20, 30, 255, 200, 100, 0, 255];
+        let png = rgba_png(2, 1, &px);
+        let rgb = decode_rgb(&png).expect("decodes");
+        let luma = luma_from_rgb(&rgb, (3, 4));
+        assert_eq!(luma.pixels, decode(&png, (3, 4)).expect("decodes").pixels);
+        assert_eq!(luma.origin, (3, 4));
     }
 
     #[test]
