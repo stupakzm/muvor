@@ -2,13 +2,19 @@
 """detpredict: run a trained D-FINE checkpoint over screens, write detscore's `.boxes`.
 
     ~/.local/share/muvor/dfine/venv/bin/python tools/detpredict.py \\
-        CHECKPOINT IMG_DIR PRED_DIR [--config C]
+        CHECKPOINT IMG_DIR PRED_DIR [--config C] [--tiles]
 
 One `<name>.boxes` per `<name>.png` in IMG_DIR: `x y w h conf`, image px, every
 box the model returns above 0.01 after `dedupe` — the confidence cut belongs
 to `detscore.py score --min-conf`, so one prediction run serves a whole sweep.
 Runs in D-FINE's venv (tools/dettrain.sh makes it); the config defaults to the
 copy dettrain.sh put in the checkout.
+
+**--tiles** adds a second pass at the screen's own resolution: the model's input
+halves a 1920 px screen, so a 14 px radio reaches it as 7 px (plan.md PHASE 5).
+Overlapping tiles of the input size are run one by one, and only their small
+boxes (longer side <= SMALL) join the whole-screen pass's. A measurement first:
+every tile runs, no busy-area gate yet.
 """
 
 import argparse
@@ -69,6 +75,42 @@ def to_boxes(xyxy, scores, labels):
     return dedupe(out)
 
 
+SMALL = 32  # the tile pass answers for targets up to here; the whole-screen pass owns the rest
+SEAM = 64  # tile overlap: wider than SMALL, so a small target cut by one tile is whole in the next
+EDGE = 2  # a box this close to a tile's inner edge may be a cut-off part of a target
+
+
+def tile_starts(length, size):
+    """Starts of tiles of `size` covering 0..length, overlapping by at least SEAM."""
+    if length <= size:
+        return [0]
+    n = -(-(length - SEAM) // (size - SEAM))
+    last = length - size
+    return [round(i * last / (n - 1)) for i in range(n)]
+
+
+def tiles(w, h, size):
+    """(x0, y0, x1, y1) tiles of a w x h screen at its own resolution; `size` is (h, w)."""
+    th, tw = size
+    return [(x, y, min(x + tw, w), min(y + th, h))
+            for y in tile_starts(h, th) for x in tile_starts(w, tw)]
+
+
+def from_tile(boxes, tile, w, h):
+    """A tile's `(x, y, w, h, conf)` boxes in screen px: only the small ones, and
+    none touching an edge the tile shares with a neighbour, whose target is cut."""
+    x0, y0, x1, y1 = tile
+    out = []
+    for bx, by, bw, bh, c in boxes:
+        if max(bw, bh) > SMALL:
+            continue
+        if (x0 > 0 and bx <= EDGE) or (y0 > 0 and by <= EDGE) \
+                or (x1 < w and bx + bw >= x1 - x0 - EDGE) or (y1 < h and by + bh >= y1 - y0 - EDGE):
+            continue
+        out.append((bx + x0, by + y0, bw, bh, c))
+    return out
+
+
 def input_size(yaml_cfg):
     """The (h, w) the model was trained at: a checkpoint fed any other size
     fails on its position embedding, so the size belongs to the config."""
@@ -96,6 +138,7 @@ def main(argv):
     ap.add_argument("img_dir")
     ap.add_argument("pred_dir")
     ap.add_argument("--config", default=os.path.join(DFINE, "configs/dfine/custom/muvor_s.yml"))
+    ap.add_argument("--tiles", action="store_true", help="add the small boxes of a native-resolution tile pass")
     a = ap.parse_args(argv)
     sys.path.insert(0, DFINE)
     import torch
@@ -105,6 +148,12 @@ def main(argv):
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model, post, size = load(a.config, a.checkpoint, device)
     tf = T.Compose([T.Resize(size), T.ToTensor()])
+
+    def detect(im):
+        labels, boxes, scores = post(model(tf(im).unsqueeze(0).to(device)),
+                                     torch.tensor([im.size], device=device))
+        return to_boxes(boxes[0].tolist(), scores[0].tolist(), labels[0].tolist())
+
     os.makedirs(a.pred_dir, exist_ok=True)
     names = sorted(f[:-4] for f in os.listdir(a.img_dir) if f.endswith(".png"))
     # Model time is §13.2's acceptance number (<= 30 ms): resize to tensor on
@@ -114,15 +163,19 @@ def main(argv):
     with torch.no_grad():
         for name in names:
             im = Image.open(os.path.join(a.img_dir, name + ".png")).convert("RGB")
-            size = torch.tensor([im.size], device=device)
             sync = torch.cuda.synchronize if device == "cuda" else (lambda: None)
             sync()
             t0 = time.perf_counter()
-            labels, boxes, scores = post(model(tf(im).unsqueeze(0).to(device)), size)
+            found = detect(im)
+            if a.tiles:
+                w, h = im.size
+                for t in tiles(w, h, size):
+                    found += from_tile(detect(im.crop(t)), t, w, h)
+                found = dedupe(found)
             sync()
             times.append(time.perf_counter() - t0)
             with open(os.path.join(a.pred_dir, name + ".boxes"), "w") as f:
-                for b in to_boxes(boxes[0].tolist(), scores[0].tolist(), labels[0].tolist()):
+                for b in found:
                     f.write("%d %d %d %d %.3f\n" % b)
     print(f"{len(names)} screens -> {a.pred_dir}")
     kept = sorted(times[1:])
