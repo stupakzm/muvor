@@ -173,8 +173,11 @@ pub struct Frame {
     pub scale: f64,
 }
 
-/// `CaptureRaw`'s reply: strips, area, pixel size, scale.
-type RawReply = (Vec<Vec<u8>>, (i32, i32, i32, i32), (i32, i32), f64);
+/// `CaptureRaw`'s reply: strips, area, pixel size, scale. The strips are
+/// borrowed: zvariant hands an `ay` out as one slice, but as a `Vec<u8>` it
+/// goes through serde a byte at a time — 77-86 ms for a 1080p frame against
+/// 1-3 borrowed, two thirds of the capture (plan.md 2026-12-14 "strips faster").
+type RawReply<'m> = (Vec<&'m [u8]>, (i32, i32, i32, i32), (i32, i32), f64);
 
 /// The whole stage as raw RGBA strips, top first (extension v18).
 pub struct RawFrame {
@@ -652,16 +655,7 @@ impl Shell {
         }
         let n = i32::try_from(strips).unwrap_or(i32::MAX);
         let reply = self.call_for("CaptureRaw", &(n,), CAPTURE_TIMEOUT)?;
-        let (strips, (x, y, _, _), (w, h), scale): RawReply = reply
-            .body()
-            .deserialize()
-            .map_err(|e| Error::Bus(format!("CaptureRaw reply: {e}")))?;
-        Ok(Some(RawFrame {
-            strips,
-            px: (w.max(0) as usize, h.max(0) as usize),
-            origin: (x, y),
-            scale,
-        }))
+        raw_frame(&reply).map(Some)
     }
 
     /// One rectangle of the screen, in screen coordinates (extension v17):
@@ -917,9 +911,53 @@ impl Shell {
     }
 }
 
+fn raw_frame(reply: &zbus::Message) -> Result<RawFrame, Error> {
+    let body = reply.body();
+    let (strips, (x, y, _, _), (w, h), scale): RawReply = body
+        .deserialize()
+        .map_err(|e| Error::Bus(format!("CaptureRaw reply: {e}")))?;
+    Ok(RawFrame {
+        strips: strips.into_iter().map(<[u8]>::to_vec).collect(),
+        px: (w.max(0) as usize, h.max(0) as usize),
+        origin: (x, y),
+        scale,
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Outcome, Window, decode_signal};
+    use super::{Outcome, Window, decode_signal, raw_frame};
+
+    /// A 1080p `CaptureRaw` reply, 16 strips: every byte arrives in order,
+    /// and parsing it is a copy, not a byte-at-a-time walk (that took
+    /// seconds in a debug build; the copy takes milliseconds).
+    #[test]
+    fn a_raw_capture_reply_parses_as_slices() {
+        let (w, h, n) = (1920usize, 1080usize, 16usize);
+        let strip = w * h * 4 / n;
+        let strips: Vec<Vec<u8>> = (0..n)
+            .map(|i| (0..strip).map(|j| (i * 7 + j) as u8).collect())
+            .collect();
+        let body = (
+            strips.clone(),
+            (0, 0, 1920, 1080),
+            (w as i32, h as i32),
+            1.0f64,
+        );
+        let msg = zbus::Message::method_call("/", "CaptureRaw")
+            .unwrap()
+            .build(&body)
+            .unwrap();
+        let start = std::time::Instant::now();
+        let frame = raw_frame(&msg).unwrap();
+        let took = start.elapsed();
+        assert_eq!(frame.strips, strips);
+        assert_eq!(frame.px, (w, h));
+        assert!(
+            took < std::time::Duration::from_millis(300),
+            "parse took {took:?}"
+        );
+    }
 
     fn window(frame: (i32, i32, i32, i32), buffer: (i32, i32, i32, i32)) -> Window {
         Window {
