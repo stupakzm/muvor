@@ -629,6 +629,28 @@ impl Shell {
         })
     }
 
+    /// One rectangle of the screen, in screen coordinates (extension v17):
+    /// a whole frame's PNG costs 120-350 ms to encode, one item's a few.
+    /// `None` from an older extension, whose caller has the whole frame.
+    pub fn capture_area(&self, r: muvor_core::Rect) -> Result<Option<Frame>, Error> {
+        if !self.version_at_least(17) {
+            return Ok(None);
+        }
+        let reply = self.call_for("CaptureArea", &((r.x, r.y, r.w, r.h),), CAPTURE_TIMEOUT)?;
+        let (png, (x, y, w, h), scale): (Vec<u8>, (i32, i32, i32, i32), f64) = reply
+            .body()
+            .deserialize()
+            .map_err(|e| Error::Bus(format!("CaptureArea reply: {e}")))?;
+        Ok(Some(Frame {
+            png,
+            x,
+            y,
+            w,
+            h,
+            scale,
+        }))
+    }
+
     /// Take the keyboard for free mode (§4.5c). Extension v5.
     ///
     /// A grab of its own rather than a mode of the label overlay, so the

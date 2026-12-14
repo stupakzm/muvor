@@ -1886,7 +1886,10 @@ enum Aim {
 /// §4.5b, factored out because both `hint` and `detect --click` need it and
 /// a second copy of a safety check is a second thing to get wrong.
 ///
-/// Re-captures, re-scopes against a *fresh* AT-SPI read, re-detects, and
+/// With extension v17 at scale 1, captures only the claimed rectangle and
+/// compares its pixels ([`muvor_core::looks_the_same`]): the whole-frame
+/// path below cost 120-780 ms of every click (12-14). Otherwise
+/// re-captures, re-scopes against a *fresh* AT-SPI read, re-detects, and
 /// compares. The re-read matters: if the tree has grown a target where the
 /// camera used to see nothing, the opaque block shrinks and the item may
 /// legitimately no longer be the detector's to offer.
@@ -1906,6 +1909,21 @@ fn revalidate_cv(
     win: &shell::Window,
     above: &[Rect],
 ) -> Result<muvor_core::CvVerdict, Box<dyn std::error::Error>> {
+    // The claimed pixels alone, when the image is the rectangle 1:1. At a
+    // fractional scale the capture is resampled and its fingerprint would
+    // not be the claim's, so that, and an older extension, take the full
+    // check below.
+    if let Some(shot) = shell.capture_area(claim.rect)? {
+        let luma = frame::decode(&shot.png, (claim.rect.x, claim.rect.y))?;
+        if (luma.w as i32, luma.h as i32) == (claim.rect.w, claim.rect.h) {
+            return Ok(muvor_core::looks_the_same(
+                claim,
+                &luma.pixels,
+                luma.w,
+                luma.origin,
+            ));
+        }
+    }
     let shot = shell.capture()?;
     let only = omni::enabled();
     let (luma, rgb) = decode(&shot.png, (shot.x, shot.y), only)?;

@@ -239,6 +239,12 @@ const IFACE = `
       <arg type="(iiii)" direction="out" name="area"/>
       <arg type="d" direction="out" name="scale"/>
     </method>
+    <method name="CaptureArea">
+      <arg type="(iiii)" direction="in" name="rect"/>
+      <arg type="ay" direction="out" name="png"/>
+      <arg type="(iiii)" direction="out" name="area"/>
+      <arg type="d" direction="out" name="scale"/>
+    </method>
     <method name="GrabKeys"/>
     <method name="Clicked"/>
     <method name="Marker"/>
@@ -1037,11 +1043,21 @@ export default class MuvorExtension extends Extension {
      */
     CaptureAsync(_params, invocation) {
         const stage = global.stage;
-        const [w, h] = [stage.width, stage.height];
+        this._captureRect(0, 0, stage.width, stage.height, invocation);
+    }
+
+    /** One rectangle of the screen (v17): the check before a click (§4.5b)
+     *  compares only the claimed item's pixels, and a whole 1080p frame's
+     *  PNG costs 120-350 ms to encode, by content (measured 12-14). */
+    CaptureAreaAsync([[x, y, w, h]], invocation) {
+        this._captureRect(x, y, w, h, invocation);
+    }
+
+    _captureRect(x, y, w, h, invocation) {
         const stream = Gio.MemoryOutputStream.new_resizable();
         const shooter = new Shell.Screenshot();
 
-        shooter.screenshot_area(0, 0, w, h, stream, (source, result) => {
+        shooter.screenshot_area(x, y, w, h, stream, (source, result) => {
             try {
                 const [, area] = source.screenshot_area_finish(result);
                 stream.close(null);

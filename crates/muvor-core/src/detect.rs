@@ -1181,6 +1181,21 @@ pub fn revalidate(
     Verdict::Ok
 }
 
+/// §4.5b from the claimed rectangle's pixels alone: `luma` is a capture of
+/// just that rectangle, whose top-left is `origin`.
+///
+/// Same item at the same place is the promise a label makes, and anything
+/// that breaks it — a scroll, a moved window, a dialog on top, another item
+/// in the slot — changes these pixels. What it gives up from [`revalidate`]
+/// is asking the detector again: an item that looks identical where the
+/// claimed one was is clicked, which is the click the user saw.
+pub fn looks_the_same(claim: &Claim, luma: &[u8], stride: usize, origin: (i32, i32)) -> Verdict {
+    if Fingerprint::of(luma, stride, claim.rect, origin).distance(&claim.print) > MAX_DRIFT {
+        return Verdict::Changed;
+    }
+    Verdict::Ok
+}
+
 #[cfg(test)]
 mod revalidation {
     use super::*;
@@ -1216,6 +1231,20 @@ mod revalidation {
         let buf = patched(w, h, r, 240);
         let c = claim_at(r, &buf, w);
         assert_eq!(revalidate(&c, &[r], &buf, w, (0, 0)), Verdict::Ok);
+    }
+
+    #[test]
+    fn the_claimed_pixels_alone_decide_a_quick_check() {
+        // The quick check captures only the claimed rectangle, so its
+        // image's origin is the rectangle's own corner.
+        let r = Rect::new(20, 20, 60, 60);
+        let full = patched(200, 200, r, 240);
+        let c = claim_at(r, &full, 200);
+        let same = flat(240, 60, 60);
+        assert_eq!(looks_the_same(&c, &same, 60, (20, 20)), Verdict::Ok);
+        // Another item in the slot, or the view scrolled under it.
+        let other = patched(60, 60, Rect::new(0, 30, 60, 30), 10);
+        assert_eq!(looks_the_same(&c, &other, 60, (20, 20)), Verdict::Changed);
     }
 
     #[test]
