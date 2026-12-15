@@ -95,6 +95,9 @@ else
         sudo systemctl try-restart "uictld@$(id -u).service"
     fi
 fi
+# Until the module loads, /dev/uinput is a placeholder that uictl's udev rule
+# cannot reach: it stays root's, and the broker is refused until a reboot.
+run sudo modprobe uinput
 run sudo systemctl enable --now "$SOCKET"
 
 # --- 3. muvor ---------------------------------------------------------------
