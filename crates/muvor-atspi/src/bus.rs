@@ -882,9 +882,9 @@ pub(crate) async fn window_extents(
     Ok(WindowRect::from(raw))
 }
 
-/// Is this application drawn by GTK4, whose `Window` positions `drift`
+/// Is this application drawn by a GTK whose `Window` positions `drift`
 /// repairs? One that will not say is left alone.
-pub(crate) async fn is_gtk4(dbus: &zbus::Connection, bus_name: &str) -> bool {
+pub(crate) async fn gtk_drifts(dbus: &zbus::Connection, bus_name: &str) -> bool {
     let Ok(builder) = ApplicationProxy::builder(dbus).destination(bus_name.to_owned()) else {
         return false;
     };
@@ -896,7 +896,7 @@ pub(crate) async fn is_gtk4(dbus: &zbus::Connection, bus_name: &str) -> bool {
     };
     let name = call("toolkit name", app.toolkit_name()).await;
     let version = call("toolkit version", app.version()).await;
-    matches!((name, version), (Ok(n), Ok(v)) if n == "GTK" && v.starts_with("4."))
+    matches!((name, version), (Ok(n), Ok(v)) if crate::drift::drifts(&n, &v))
 }
 
 /// The same rectangle, and **which coordinate space actually answered**.

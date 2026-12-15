@@ -86,7 +86,10 @@ def build(into):
 def measure(program, so, into):
     env = dict(os.environ, LD_PRELOAD=str(so), GTK4TRUTH_DIR=str(into))
     with open(os.devnull, "w") as null:
-        app = subprocess.Popen([program], env=env, stdout=null, stderr=null)
+        try:
+            app = subprocess.Popen([program], env=env, stdout=null, stderr=null)
+        except FileNotFoundError:
+            return None
     try:
         time.sleep(8)
         truth = into / str(app.pid)
@@ -117,7 +120,7 @@ def main():
         for program in programs:
             got = measure(program, so, Path(tmp))
             if got is None or not got[0]:
-                print(f"{program:24}  NOT MEASURED ({'no truth file' if got is None else 'no targets'})")
+                print(f"{program:24}  NOT MEASURED ({'not installed, or no truth file' if got is None else 'no targets'})")
                 continue
             found, rows, refused = got
             n = [0] * 6

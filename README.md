@@ -155,8 +155,8 @@ the target's rectangle (a few ms), whatever the setting.
 
 ## Requirements
 
-- Linux with **GNOME Shell 45–49 on Wayland**. Only 48 has been run; the
-  extension declares 45–49, and anything else needs a port.
+- Linux with **GNOME Shell 45–49 on Wayland**. 46, 48 and 49 have been run;
+  anything outside 45–49 needs a port.
 - [uictl](https://github.com/stupakzm/uictl), running as `uictld`
 - Rust 1.85 or newer
 - An AT-SPI-exposing toolkit (GTK, Qt, Firefox, Chromium) for detection to
@@ -177,7 +177,7 @@ To build (`pipewire` is bound through bindgen, hence clang) and to run:
 | Fedora 40+ | `gcc pkgconf-pkg-config clang-devel pipewire-devel` | `gnome-shell at-spi2-core glib2 pipewire` |
 | Arch | `base-devel clang pipewire` | `gnome-shell at-spi2-core glib2 pipewire` |
 
-Debian 13 is the one verified; the Fedora and Arch names are untested.
+Verified on Debian 13, Ubuntu 24.04 and Fedora 43; the Arch names are untested.
 
 ## Build and install
 
@@ -200,22 +200,35 @@ nothing, if something is missing. Then it:
 3. installs and enables the extension;
 4. installs the `muvor-daemon` user unit and an app-grid launcher.
 
-### Tested on a fresh machine
+### Tested on fresh machines
 
-On 2026-12-15, in a new Debian 13.8 virtual machine (GNOME Shell 48.7 on
-Wayland, 6 CPU cores, 8 GB of memory, no GPU, one 1280×800 screen) with a
-new user account, the packages above plus `git` and Rust from rustup:
+On 2026-12-15, in new virtual machines (Wayland, no GPU, one 1280×800
+screen), each with a new user account and only the packages above plus `git`,
+a desktop and Rust from rustup. "Clicks" means: log out and in, press `Alt+;`
+over GNOME Calculator and type the labels of `1`, `+`, `2`, `=`.
 
-| step | result |
-|---|---|
-| `tools/setup.sh` from a fresh clone | finished in 45 s, asking only for the sudo password |
-| log out, log in, `Alt+;` over GNOME Calculator | labels on its buttons: 102 ms the first time, 59–63 ms the next three |
-| type the labels of `1`, `+`, `2`, `=` | all four clicks landed, Calculator showed 3 |
-| start muvor from the app grid | labels on the window behind it |
+| distro | GNOME | GTK | `tools/setup.sh` | clicks |
+|---|---|---|---|---|
+| Debian 13.8 | 48.7 | 4.18.6 | works | work |
+| Ubuntu 24.04 | 46.0 | 4.14.5 | works | work |
+| Fedora 43 | 49.10 | 4.20.4 | works | **refused**, until uictl is fixed for btrfs |
 
-No reboot was needed. This ran on the accessibility tree alone, without the
-image detector's model. Calculator is the only app tried there, and no other
-distro or GNOME version has been tested this way.
+- **Fedora:** uictl 7bf2322 refuses every client when the system is on btrfs,
+  Fedora's default. With a patched uictl in that VM, the clicks worked.
+- After the first install no reboot was needed, only the new login.
+- Labels took 59–76 ms on Debian and Fedora and about 150 ms on Ubuntu, each
+  after a slower first hint (102–284 ms).
+- This ran on the accessibility tree alone, without the image detector's model.
+
+**GTK4 positions.** From 4.15 on, GTK tells accessibility tools positions
+that are off by the padding around a widget. muvor corrects for it.
+`tools/gtk4truth.py` compares with where the widgets really are:
+
+| | targets | off by 6 px or more: GTK | muvor | muvor's clicks on target |
+|---|---|---|---|---|
+| Debian 13, GTK 4.18 | 132 | 124 | 20 | 132 |
+| Fedora 43, GTK 4.20 | 82 | 78 | 15 | 82 |
+| Ubuntu 24.04, GTK 4.14 | 81 | 8 | 8 (no correction) | 81 |
 
 Running `setup.sh` again is safe, and is how to update. If something does not work
 afterwards, `muvor check` names what is wrong.

@@ -1,8 +1,8 @@
 //! How far a GTK4 application's positions are from where it drew.
 //!
 //! GTK answers `GetExtents(Window)` by adding up every ancestor's own
-//! bounds (`gtkatspiutils.c`, 4.18.6, `main` the same on 2026-12-15), and the
-//! sum is wrong twice:
+//! bounds (`gtkatspiutils.c`), and since 4.15 the sum is wrong twice (4.15.0
+//! to 4.22.0 and `main` read on 2026-12-15):
 //!
 //! - bounds are the *border* box, but a child is placed in its parent's
 //!   *content* box, so each ancestor's padding and border is lost and the
@@ -26,6 +26,17 @@ use atspi::State;
 
 use crate::mirror::{AppTree, DEPTH_LIMIT};
 use crate::target::WindowRect;
+
+/// Does this toolkit, by AT-SPI's name and version for it, have the fault?
+/// Up to 4.14 GTK summed content corners, and repairing that moved 24 of 68
+/// controls off their centres on Ubuntu 24.04.
+pub(crate) fn drifts(toolkit: &str, version: &str) -> bool {
+    let mut parts = version.split('.').map(str::parse::<u32>);
+    let (Some(Ok(major)), Some(Ok(minor))) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    toolkit == "GTK" && major == 4 && minor >= 15
+}
 
 /// A wider gap is free space after the last child rather than padding.
 const MAX_GAP: i32 = 48;
@@ -220,6 +231,20 @@ mod tests {
         let asked = kin.paths();
         rects.retain(|p, _| asked.contains(&p.as_str()));
         kin.drift(target, &rects)
+    }
+
+    #[test]
+    fn only_gtk_from_4_15_is_repaired() {
+        assert!(drifts("GTK", "4.15.0"));
+        assert!(drifts("GTK", "4.18.6"));
+        for (toolkit, version) in [
+            ("GTK", "4.14.5"),
+            ("GTK", "3.24.49"),
+            ("GTK", ""),
+            ("Gecko", "4.20.0"),
+        ] {
+            assert!(!drifts(toolkit, version), "{toolkit} {version}");
+        }
     }
 
     /// gnome-calculator 48.1 as it answered. '7' was drawn at 12,416.

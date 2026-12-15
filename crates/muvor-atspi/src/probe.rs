@@ -30,7 +30,7 @@ use atspi::zbus::zvariant::ObjectPath;
 use atspi::{AccessibilityConnection, CoordType, ObjectRef, ObjectRefOwned, Role, zbus};
 
 use crate::Error;
-use crate::bus::{Shared, call, extents_in, is_gtk4, window_extents};
+use crate::bus::{Shared, call, extents_in, gtk_drifts, window_extents};
 use crate::drift::Kin;
 use crate::filter::{self, Reject};
 use crate::mirror::{AppTree, Node, WarmSource};
@@ -595,12 +595,12 @@ async fn resolve(
 
     // Only GTK4 answers in `Window` (`bus::extents_in`), so nothing else is
     // asked what it is.
-    let gtk4 = resolved
+    let drifts = resolved
         .iter()
         .flatten()
         .any(|(_, _, (_, space))| *space == CoordType::Window)
-        && is_gtk4(dbus, &frame.bus_name).await;
-    let rects: HashMap<String, WindowRect> = if gtk4 {
+        && gtk_drifts(dbus, &frame.bus_name).await;
+    let rects: HashMap<String, WindowRect> = if drifts {
         let paths = kin.paths();
         let read = paths
             .iter()
@@ -629,7 +629,7 @@ async fn resolve(
             continue;
         };
         // A rectangle with no size or no position is for the filter to reject.
-        let (bounds, drift) = if gtk4 && filter::bounds_ok(reported, None).is_ok() {
+        let (bounds, drift) = if drifts && filter::bounds_ok(reported, None).is_ok() {
             kin.drift(&path, &rects).apply(reported)
         } else {
             (reported, (0, 0))
