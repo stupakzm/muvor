@@ -308,7 +308,7 @@ fn check() -> Result<(), Box<dyn std::error::Error>> {
                 result.0
             );
             println!("                muvor is likely 'untrusted' at 5/s. Add to");
-            println!("                ~/.config/uictl/clients:");
+            println!("                /etc/uictl/clients (tools/setup.sh does it):");
             let exe = exe_path();
             if exe.contains(' ') {
                 // uictld parses the registry with strtok_r(line, " \t\r") and

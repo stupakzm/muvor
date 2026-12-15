@@ -1,0 +1,77 @@
+# The unattended checks, on a machine that is not the author's desktop.
+#
+# What is not here needs a logged-in GNOME session, uictld and a pointer:
+# tools/webtest.py, tools/gtktest.py, security-check.sh --live.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Pinned: clippy runs with -D warnings, and a new release's new lint must
+  # not fail a push that changed nothing.
+  RUST: 1.97.1
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: packages (README "Packages")
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config clang libpipewire-0.3-dev libspa-0.2-dev dbus-daemon
+      - run: rustup toolchain install "$RUST" --profile minimal -c clippy -c rustfmt
+      - run: rustup default "$RUST"
+      - name: uictl's conformance vectors, at the pinned revision
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/vectors.json" \
+            "https://raw.githubusercontent.com/stupakzm/uictl/$(cat packaging/uictl-rev)/vectors.json"
+          echo "UICTL_VECTORS=$RUNNER_TEMP/vectors.json" >> "$GITHUB_ENV"
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+
+  msrv:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config clang libpipewire-0.3-dev libspa-0.2-dev
+      - name: the oldest Rust the README and Cargo.toml promise
+        run: |
+          rustup toolchain install 1.85 --profile minimal
+          cargo +1.85 check --locked --workspace
+
+  scripts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libglib2.0-bin libglib2.0-dev-bin python3-numpy python3-gi \
+            gir1.2-gtk-4.0 libgtk-4-bin adwaita-icon-theme fonts-dejavu-core
+      - run: node --check extension/extension.js
+      - run: glib-compile-schemas --strict --dry-run extension/schemas
+      - run: bash tools/security-check.sh
+      - name: shell script tests
+        run: for t in tools/test_*.sh; do echo "== $t"; bash "$t" || exit 1; done
+      - name: detector tool tests
+        run: for t in tools/test_*.py; do echo "== $t"; /usr/bin/python3 -B "$t" || exit 1; done
+      - run: /usr/bin/python3 -B tools/gtkgen.py --selftest
+      - name: the DOM extract, in headless Chromium
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q playwright==1.65.3
+          "$RUNNER_TEMP/venv/bin/playwright" install --with-deps chromium
+          "$RUNNER_TEMP/venv/bin/python" -B tools/webrender.py --selftest

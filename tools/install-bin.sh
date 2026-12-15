@@ -14,9 +14,12 @@ cd "$(dirname "$0")/.."
 cargo build --release
 sudo install -o root -g root -m 0755 target/release/muvor /usr/local/bin/muvor
 # The running daemon holds the old binary until restarted (CLAUDE.md).
-systemctl --user restart muvor-daemon.service
+# On a first install there is no unit yet: autostart-install.sh comes next.
+if systemctl --user cat muvor-daemon.service >/dev/null 2>&1; then
+    systemctl --user restart muvor-daemon.service
+fi
 if [ -e "$HOME/.cargo/bin/muvor" ]; then
     echo "note: ~/.cargo/bin/muvor comes first on PATH and uictl refuses it;"
     echo "      remove it with: cargo uninstall muvor"
 fi
-echo "installed /usr/local/bin/muvor and restarted muvor-daemon"
+echo "installed /usr/local/bin/muvor"

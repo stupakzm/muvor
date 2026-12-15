@@ -182,26 +182,33 @@ Debian 13 is the one verified; the Fedora and Arch names are untested.
 ## Build and install
 
 ```bash
-tools/install-bin.sh    # cargo build --release, then a root-owned /usr/local/bin/muvor (sudo)
+tools/setup.sh --dry-run   # what it would do
+tools/setup.sh             # do it; asks for sudo
 ```
 
-Root-owned because uictl accepts the client name `muvor` only from that
-binary (`exe=/usr/local/bin/muvor` in `/etc/uictl/clients`); a copy the user
-can write could be replaced by any of their processes, which would then
-claim the name.
+Then **log out and back in** (GNOME Shell on Wayland reads extensions only
+at login), press `Alt+;` and type a label.
 
-Install the extension, then **log out and back in**: GNOME Shell on Wayland
-reads extensions only at login.
+`setup.sh` first checks the packages above and stops, having changed
+nothing, if something is missing. Then it:
 
-```bash
-extension/install.sh
-gnome-extensions enable muvor@muvor.local
-```
+1. builds and installs [uictl](https://github.com/stupakzm/uictl) at the
+   revision in `packaging/uictl-rev`, unless it is already installed, adds
+   muvor to `/etc/uictl/clients` and enables your `uictld@UID.socket`;
+2. builds muvor and installs it as a root-owned `/usr/local/bin/muvor`;
+3. installs and enables the extension;
+4. installs the `muvor-daemon` user unit and an app-grid launcher.
 
-The `muvor-daemon` user unit is in [`packaging/systemd/`](packaging/systemd/)
-(`tools/autostart-install.sh` installs it). `uictld` is not muvor's to start:
-install uictl system-wide and enable its `uictld@UID.socket` (uictl's README,
-Install). muvor connects to the socket that unit provides.
+Running it again is safe, and is how to update. If something does not work
+afterwards, `muvor check` names what is wrong.
+
+The binary is root-owned because uictl accepts the client name `muvor` only
+from it (`exe=/usr/local/bin/muvor`); a copy the user can write could be
+replaced by any of their processes, which would then claim the name.
+
+Each step is also a script of its own: `tools/install-bin.sh`,
+`extension/install.sh`, `tools/autostart-install.sh`. `extension/pack.sh`
+bundles the extension as a zip for `gnome-extensions install`.
 
 ## Repository layout
 
@@ -214,7 +221,7 @@ Install). muvor connects to the socket that unit provides.
 | `extension/` | GNOME Shell extension (overlay, grab, capture) |
 | `tools/` | webtest harness (`webtest.py` + `webtest.html`), security check, benchmarks, error scanner |
 | `measurements/` | latency and detection numbers |
-| `packaging/` | systemd units |
+| `packaging/` | systemd units, app launcher, the uictl revision muvor is tested with |
 
 Source comments cite `plan.md` and `ERRORS.md` by section — the design
 document and the failure log. Both are kept outside the public repository.

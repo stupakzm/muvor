@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=muvor
+Comment=Label everything clickable in the focused window
+# The delay lets the app grid close, so the window behind it has the focus.
+Exec=/usr/local/bin/muvor hint --after 1
+Icon=input-keyboard
+Categories=Utility;Accessibility;
+Keywords=hint;pointer;mouse;keyboard;click;
+StartupNotify=false
