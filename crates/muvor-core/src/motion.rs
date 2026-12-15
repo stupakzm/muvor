@@ -148,7 +148,7 @@ pub enum Cmd {
 }
 
 /// The four numbers the feel is made of. Separated from the machine so they
-/// can be tuned — eventually from M8's config — without touching a line of
+/// can be tuned (`config.toml`, src/config.rs) without touching a line of
 /// logic.
 #[derive(Debug, Clone, Copy)]
 pub struct Params {

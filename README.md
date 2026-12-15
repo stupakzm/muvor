@@ -210,6 +210,52 @@ Each step is also a script of its own: `tools/install-bin.sh`,
 `extension/install.sh`, `tools/autostart-install.sh`. `extension/pack.sh`
 bundles the extension as a zip for `gnome-extensions install`.
 
+## Configure
+
+`~/.config/muvor/config.toml`, read each time a hint or movement mode
+starts, so an edit needs no restart. Without the file you get the defaults:
+
+```toml
+preset = "default"      # or "precise", "fast", or one of your own below
+
+[motion]                # movement mode; anything set here beats the preset
+slow_step = 1           # pixels per step for hjkl alone, 90 steps a second
+fast_start = 240        # with s held: pixels a second at first...
+fast_max = 1200         # ...and at full speed
+scroll_slow = 7.5       # wheel notches a second with a held
+scroll_fast = 30        # and with s as well; 90 at most
+
+[detector]
+min_confidence = 0.25   # higher: fewer wrong labels, more targets missed
+```
+
+| preset | `slow_step` | `fast_start` | `fast_max` | `scroll_slow` | `scroll_fast` |
+|---|---|---|---|---|---|
+| `default` | 1 | 240 | 1200 | 7.5 | 30 |
+| `precise` | 1 | 120 | 600 | 5 | 15 |
+| `fast` | 2 | 400 | 2400 | 15 | 45 |
+
+A preset of your own takes the same keys as `[motion]`; what it leaves out
+is the default:
+
+```toml
+preset = "desk"
+
+[presets.desk]
+fast_max = 1800
+```
+
+A mistake in the file is never silent: muvor runs on the defaults, logs
+what is wrong once, and `muvor check` names it.
+
+Two settings belong to the GNOME half and are changed with `gsettings`:
+how the screen is captured (see Capture) and the hotkey:
+
+```bash
+S=~/.local/share/gnome-shell/extensions/muvor@muvor.local/schemas
+gsettings --schemadir $S set org.gnome.shell.extensions.muvor hint "['<Alt>semicolon']"
+```
+
 ## Repository layout
 
 | Path | What's in it |

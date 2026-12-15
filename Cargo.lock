@@ -679,7 +679,9 @@ dependencies = [
  "ort",
  "pipewire",
  "png",
+ "serde",
  "tokio",
+ "toml",
  "zbus",
 ]
 

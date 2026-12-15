@@ -5,6 +5,7 @@
 
 mod announce;
 mod cast;
+mod config;
 mod frame;
 mod geom;
 mod ipc;
@@ -245,6 +246,15 @@ fn check() -> Result<(), Box<dyn std::error::Error>> {
     match service::ping() {
         Some(v) => println!("  running      v{v} — `muvor hint` runs there"),
         None => println!("  not running  hint runs in-process, paying startup every time"),
+    }
+
+    if let Some(path) = config::path() {
+        println!("config         {}", path.display());
+        match config::load() {
+            Ok(_) if path.exists() => println!("  ok"),
+            Ok(_) => println!("  none         the defaults are in use (README, Configure)"),
+            Err(e) => println!("  WRONG        the defaults are in use instead: {e}"),
+        }
     }
 
     let sock = muvor_uictl::default_socket_path();
@@ -2142,7 +2152,7 @@ fn camera(
 ) -> Option<(Vec<Rect>, muvor_core::Found)> {
     match model {
         Some(boxes) => {
-            let items = omni::items_in(boxes, area, occupied);
+            let items = omni::items_in(boxes, area, occupied, config::current().min_confidence);
             let n = items.len();
             (n > 0).then_some((items, muvor_core::Found::Grid(n)))
         }
@@ -3814,7 +3824,7 @@ fn click_again(
 /// `l` is a tap (press then release), `.` is one tick and `.N` is N of them.
 /// Whitespace separates tokens.
 fn motion_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
-    use muvor_core::motion::{Button as MButton, Cmd, Ev, Key, Motion, Params};
+    use muvor_core::motion::{Button as MButton, Cmd, Ev, Key, Motion};
 
     let mut keys = None;
     let mut dry_run = false;
@@ -3860,7 +3870,7 @@ fn motion_cmd(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
         Some(p) => p,
         None => shell.pointer()?,
     };
-    let params = Params::default();
+    let params = config::current().motion;
     let mut motion = Motion::new(start, bounds, params);
 
     // `--at` means *put it there*, not "pretend it is there". Under the real
@@ -4283,7 +4293,7 @@ fn movement_mode(
     entered_with: Option<muvor_core::motion::Key>,
     out: &mut dyn std::io::Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use muvor_core::motion::{Button as MButton, Cmd, Ev, Key, Motion, Params};
+    use muvor_core::motion::{Button as MButton, Cmd, Ev, Key, Motion};
 
     let (span_w, span_h) = mapping.span();
     let (ox, oy) = mapping.origin();
@@ -4294,7 +4304,7 @@ fn movement_mode(
         span_w.round() as i32,
         span_h.round() as i32,
     );
-    let params = Params::default();
+    let params = config::current().motion;
     let mut motion = Motion::new(start, bounds, params);
 
     #[allow(clippy::cast_precision_loss)]

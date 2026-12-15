@@ -99,7 +99,7 @@ pub fn found(boxes: &[owndet::ImageBox], origin: (i32, i32), scale: f64) -> Vec<
         .collect()
 }
 
-/// The targets in one window: boxes at least [`MIN_CONF`] sure, whose centre
+/// The targets in one window: boxes at least `min_conf` sure, whose centre
 /// is inside `area` and not under anything in `occupied`, and not crowded.
 ///
 /// **Crowded** means the centre is less than one badge from a surer box's
@@ -107,10 +107,10 @@ pub fn found(boxes: &[owndet::ImageBox], origin: (i32, i32), scale: f64) -> Vec<
 /// overlay rather than as places to click (the user, 2026-12-10). On
 /// coco4/val one badge dropped 6% of the boxes for 1.5 points of recall,
 /// twice that cost 8 (a scratch measure, not a committed one).
-pub fn items_in(found: &[Found], area: Rect, occupied: &[Rect]) -> Vec<Rect> {
+pub fn items_in(found: &[Found], area: Rect, occupied: &[Rect], min_conf: f32) -> Vec<Rect> {
     let mut sure: Vec<&Found> = found
         .iter()
-        .filter(|f| f.conf >= MIN_CONF && f.rect.w > 0 && f.rect.h > 0)
+        .filter(|f| f.conf >= min_conf && f.rect.w > 0 && f.rect.h > 0)
         .filter(|f| {
             muvor_core::is_covered(f.rect.centre(), &[area])
                 && !muvor_core::is_covered(f.rect.centre(), occupied)
@@ -188,9 +188,20 @@ mod tests {
         let area = Rect::new(0, 0, 200, 200);
         let above = [Rect::new(50, 50, 40, 40)];
         assert_eq!(
-            items_in(&found, area, &above),
+            items_in(&found, area, &above, MIN_CONF),
             vec![Rect::new(10, 10, 10, 10)]
         );
+    }
+
+    #[test]
+    fn the_confidence_asked_for_is_the_cut() {
+        let found = [Found {
+            rect: Rect::new(10, 10, 10, 10),
+            conf: 0.4,
+        }];
+        let area = Rect::new(0, 0, 200, 200);
+        assert_eq!(items_in(&found, area, &[], 0.4).len(), 1);
+        assert_eq!(items_in(&found, area, &[], 0.5).len(), 0);
     }
 
     #[test]
@@ -208,7 +219,7 @@ mod tests {
         ];
         let area = Rect::new(0, 0, 400, 400);
         assert_eq!(
-            items_in(&found, area, &[]),
+            items_in(&found, area, &[], MIN_CONF),
             vec![
                 Rect::new(10, 10, 10, 10),
                 Rect::new(200, 100, 10, 10),

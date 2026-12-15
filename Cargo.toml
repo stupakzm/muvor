@@ -33,6 +33,10 @@ png = { version = "0.18", default-features = false }
 # found at run time (owndet::dir), not linked, so a build needs no GPU.
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["load-dynamic", "cuda", "std"] }
 pipewire = "0.10"
+# The user's config file (src/config.rs). Both were in the tree already,
+# through zbus.
+serde = { version = "1", features = ["derive"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 
 [lints]
 workspace = true
