@@ -54,10 +54,19 @@ S
 setup() {
     env -i PATH="$M/bin:/usr/bin:/bin" HOME="$M/home" XDG_SESSION_TYPE="${SESSION:-wayland}" \
         SHELL_MAJOR="${SHELL_MAJOR:-48}" UICTL_CLIENTS="$M/etc/clients" \
-        /bin/bash tools/setup.sh "$@" > "$M/out" 2>&1
+        tools/setup.sh "$@" > "$M/out" 2>&1
 }
 logged() { grep -qF -- "$1" "$M/log" || bad "$CASE: expected '$1' in:"$'\n'"$(cat "$M/log" "$M/out")"; }
 never()  { ! grep -qF -- "$1" "$M/log" || bad "$CASE: '$1' must not run"; }
+
+# README names these as bare commands, so a clone must get them executable.
+# git's mode is what a clone gets; the working tree's can differ from it.
+for f in $(grep -oE '(tools|extension)/[a-z-]+\.sh' README.md | sort -u); do
+    case "$(git ls-files -s -- "$f")" in
+        100755*) ;;
+        *) bad "README runs $f, which git does not track as executable" ;;
+    esac
+done
 
 CASE=nothing-installed; fresh "$CASE"
 setup || bad "$CASE: exit $?"$'\n'"$(cat "$M/out")"
