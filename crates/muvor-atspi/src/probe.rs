@@ -20,16 +20,18 @@
 //! ([`crate::pipeline`]). That pass is the irreducible cost of a hint, which
 //! is why the mirror exists to remove everything around it.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use atspi::proxy::accessible::{AccessibleProxy, ObjectRefExt};
 use atspi::proxy::cache::CacheProxy;
 use atspi::zbus::names::UniqueName;
 use atspi::zbus::zvariant::ObjectPath;
-use atspi::{AccessibilityConnection, ObjectRef, ObjectRefOwned, Role, zbus};
+use atspi::{AccessibilityConnection, CoordType, ObjectRef, ObjectRefOwned, Role, zbus};
 
 use crate::Error;
-use crate::bus::{Shared, call, extents};
+use crate::bus::{Shared, call, extents_in, is_gtk4, window_extents};
+use crate::drift::Kin;
 use crate::filter::{self, Reject};
 use crate::mirror::{AppTree, Node, WarmSource};
 use crate::pipeline::join_all;
@@ -111,6 +113,10 @@ struct Candidate {
     name: Option<String>,
 }
 
+/// The candidates of one window, and the kin that `drift` repairs their
+/// positions with. `Collection` has no tree to take kin from.
+type Found = (Vec<Candidate>, Kin);
+
 pub(crate) async fn scan(
     conn: &AccessibilityConnection,
     mirror: &Shared,
@@ -124,7 +130,7 @@ pub(crate) async fn scan(
     let mut mirror_updates = None;
     let mut mirror_seen = None;
 
-    let (provenance, mut candidates, examined) = match force {
+    let (provenance, (mut candidates, kin), examined) = match force {
         Some(Provenance::Mirror) | None => match from_mirror(mirror, frame) {
             Some((cands, examined, age, updates, seen)) => {
                 mirror_age = Some(age);
@@ -148,7 +154,7 @@ pub(crate) async fn scan(
         },
         Some(Provenance::Collection) => (
             Provenance::Collection,
-            collection_path(conn, frame).await?,
+            (collection_path(conn, frame).await?, Kin::default()),
             None,
         ),
         Some(Provenance::Cache) => {
@@ -178,7 +184,7 @@ pub(crate) async fn scan(
     let examined = examined.unwrap_or(candidates.len());
 
     let t1 = Instant::now();
-    let (targets, rejects) = resolve(conn, frame, provenance, candidates, metadata).await;
+    let (targets, rejects) = resolve(conn, frame, provenance, candidates, &kin, metadata).await;
     Ok(Scan {
         provenance,
         candidates: targets.len() + rejects.len(),
@@ -214,7 +220,7 @@ async fn probe_live(
     conn: &AccessibilityConnection,
     mirror: &Shared,
     frame: &Frame,
-) -> Result<(Provenance, Vec<Candidate>, Option<usize>, bool), Error> {
+) -> Result<(Provenance, Found, Option<usize>, bool), Error> {
     let known = mirror
         .lock()
         .expect("mirror mutex")
@@ -226,7 +232,7 @@ async fn probe_live(
                     .lock()
                     .expect("mirror mutex")
                     .note_collection(&frame.bus_name, true);
-                return Ok((Provenance::Collection, c, None, false));
+                return Ok((Provenance::Collection, (c, Kin::default()), None, false));
             }
             Err(_) => {
                 mirror
@@ -248,10 +254,7 @@ async fn probe_live(
 }
 
 /// A map lookup, which is the entire point of §4.2-iii.
-fn from_mirror(
-    mirror: &Shared,
-    frame: &Frame,
-) -> Option<(Vec<Candidate>, usize, Duration, u64, u64)> {
+fn from_mirror(mirror: &Shared, frame: &Frame) -> Option<(Found, usize, Duration, u64, u64)> {
     let m = mirror.lock().expect("mirror mutex");
     let seen = m.seen;
     let tree = m.app(&frame.bus_name)?;
@@ -271,7 +274,7 @@ fn from_mirror(
     // free-mode message, for a window with 24 buttons in it. Falling through
     // to a live read costs the walk and is never wrong; answering costs
     // nothing and was wrong here.
-    if cands.is_empty() {
+    if cands.0.is_empty() {
         return None;
     }
     Some((cands, tree.len(), tree.warmed.elapsed(), tree.updates, seen))
@@ -280,8 +283,10 @@ fn from_mirror(
 /// Every node in a tree belongs to the connection that published it, and the
 /// mirror is keyed by that name, so the bus name comes from the frame rather
 /// than from the node.
-fn candidates_of(tree: &AppTree, bus_name: &str, frame_path: &str) -> Vec<Candidate> {
-    tree.candidates(frame_path)
+fn candidates_of(tree: &AppTree, bus_name: &str, frame_path: &str) -> Found {
+    let found = tree.candidates(frame_path);
+    let kin = Kin::of(tree, frame_path, found.iter().map(|(path, _)| *path));
+    let candidates = found
         .into_iter()
         .filter_map(|(path, node)| {
             Some(Candidate {
@@ -290,7 +295,8 @@ fn candidates_of(tree: &AppTree, bus_name: &str, frame_path: &str) -> Vec<Candid
                 name: Some(node.name.clone()),
             })
         })
-        .collect()
+        .collect();
+    (candidates, kin)
 }
 
 /// `Collection.GetMatches` — the whole of §4.4's role and state test, pushed
@@ -574,6 +580,7 @@ async fn resolve(
     frame: &Frame,
     provenance: Provenance,
     candidates: Vec<Candidate>,
+    kin: &Kin,
     metadata: bool,
 ) -> (Vec<Target>, Vec<Rejected>) {
     let dbus = conn.connection();
@@ -586,11 +593,33 @@ async fn resolve(
     )
     .await;
 
+    // Only GTK4 answers in `Window` (`bus::extents_in`), so nothing else is
+    // asked what it is.
+    let gtk4 = resolved
+        .iter()
+        .flatten()
+        .any(|(_, _, (_, space))| *space == CoordType::Window)
+        && is_gtk4(dbus, &frame.bus_name).await;
+    let rects: HashMap<String, WindowRect> = if gtk4 {
+        let paths = kin.paths();
+        let read = paths
+            .iter()
+            .map(|p| window_extents(dbus, &frame.bus_name, p))
+            .collect();
+        let read = join_all(read).await;
+        let known = paths.into_iter().zip(read);
+        known
+            .filter_map(|(p, r)| Some((p.to_owned(), r.ok()?)))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+
     let mut targets: Vec<Target> = Vec::new();
     let mut rejects = Vec::new();
     for (c, r) in candidates.into_iter().zip(resolved) {
         let path = c.obj.path_as_str().to_owned();
-        let Some((role, name, bounds)) = r else {
+        let Some((role, name, (reported, _))) = r else {
             rejects.push(Rejected {
                 role: c.role.unwrap_or(Role::Invalid),
                 name: c.name.unwrap_or_default(),
@@ -599,11 +628,18 @@ async fn resolve(
             });
             continue;
         };
+        // A rectangle with no size or no position is for the filter to reject.
+        let (bounds, drift) = if gtk4 && filter::bounds_ok(reported, None).is_ok() {
+            kin.drift(&path, &rects).apply(reported)
+        } else {
+            (reported, (0, 0))
+        };
         match filter::bounds_ok(bounds, clip) {
             Ok(()) => targets.push(Target {
                 role,
                 name,
                 bounds,
+                drift,
                 provenance,
                 bus_name: c.obj.name_as_str().unwrap_or_default().to_owned(),
                 path,
@@ -660,7 +696,7 @@ async fn resolve_one(
     dbus: &zbus::Connection,
     c: &Candidate,
     metadata: bool,
-) -> Option<(Role, String, WindowRect)> {
+) -> Option<(Role, String, (WindowRect, CoordType))> {
     let proxy: AccessibleProxy<'_> = c.obj.as_accessible_proxy(dbus).await.ok()?;
     // Only what is missing, and only when it is wanted. Everything except
     // `Collection` already knows role and name; `Collection` would pay two
@@ -678,6 +714,6 @@ async fn resolve_one(
         None if !metadata => String::new(),
         None => call("name", proxy.name()).await.unwrap_or_default(),
     };
-    let bounds = extents(dbus, &proxy).await.ok()?;
+    let bounds = extents_in(dbus, &proxy).await.ok()?;
     Some((role, name, bounds))
 }

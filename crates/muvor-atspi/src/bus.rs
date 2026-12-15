@@ -18,6 +18,7 @@ use atspi::events::object::StateChangedEvent;
 use atspi::events::window::{ActivateEvent, DeactivateEvent};
 use atspi::events::{CacheEvents, Event, ObjectEvents, WindowEvents};
 use atspi::proxy::accessible::{AccessibleProxy, ObjectRefExt};
+use atspi::proxy::application::ApplicationProxy;
 use atspi::proxy::component::ComponentProxy;
 use atspi::{AccessibilityConnection, CoordType, ObjectRefOwned, Role, State, zbus};
 use futures_lite::StreamExt;
@@ -868,6 +869,34 @@ pub(crate) async fn extents(
     proxy: &AccessibleProxy<'_>,
 ) -> Result<WindowRect, Error> {
     Ok(extents_in(dbus, proxy).await?.0)
+}
+
+/// The sum GTK4 makes up for a node, unrepaired (`drift`). One round trip.
+pub(crate) async fn window_extents(
+    dbus: &zbus::Connection,
+    bus_name: &str,
+    path: &str,
+) -> Result<WindowRect, Error> {
+    let component = crate::verify::component(dbus, bus_name, path).await?;
+    let raw = call("extents", component.get_extents(CoordType::Window)).await?;
+    Ok(WindowRect::from(raw))
+}
+
+/// Is this application drawn by GTK4, whose `Window` positions `drift`
+/// repairs? One that will not say is left alone.
+pub(crate) async fn is_gtk4(dbus: &zbus::Connection, bus_name: &str) -> bool {
+    let Ok(builder) = ApplicationProxy::builder(dbus).destination(bus_name.to_owned()) else {
+        return false;
+    };
+    let Ok(builder) = builder.path("/org/a11y/atspi/accessible/root") else {
+        return false;
+    };
+    let Ok(app) = builder.build().await else {
+        return false;
+    };
+    let name = call("toolkit name", app.toolkit_name()).await;
+    let version = call("toolkit version", app.version()).await;
+    matches!((name, version), (Ok(n), Ok(v)) if n == "GTK" && v.starts_with("4."))
 }
 
 /// The same rectangle, and **which coordinate space actually answered**.

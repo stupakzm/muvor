@@ -51,6 +51,9 @@ pub struct Claim {
     pub role: Role,
     pub name: String,
     pub bounds: WindowRect,
+    /// [`Target::drift`]: add it to a drawn position to get the one the
+    /// application answers with.
+    pub drift: (i32, i32),
     /// The window-relative point about to be clicked. Usually the centre of
     /// `bounds`, but passed explicitly — the thing that must be validated is
     /// the coordinate that will actually be injected, not one recomputed
@@ -77,6 +80,7 @@ impl Claim {
             role: target.role,
             name: target.name.clone(),
             bounds: target.bounds,
+            drift: target.drift,
             x,
             y,
         }
@@ -222,15 +226,16 @@ pub(crate) async fn verify(
     // equality. A hover or focus ring can legitimately shift a rectangle by
     // a pixel; what must not have changed is whether the coordinate muvor is
     // about to inject is still inside the thing it was chosen for.
-    if !contains(&bounds, claim.x, claim.y) {
+    let (x, y) = (claim.x + claim.drift.0, claim.y + claim.drift.1);
+    if !contains(&bounds, x, y) {
         return Ok(changed(format!(
-            "bounds were {}, are {bounds} — {},{} is now outside",
-            claim.bounds, claim.x, claim.y
+            "bounds were {}, are {bounds} — {x},{y} is now outside",
+            claim.bounds
         )));
     }
 
     // --- check 2: the coordinate resolves to it ------------------------
-    let mut chain = descend(conn, &frame.bus_name, &frame.path, claim.x, claim.y, space).await?;
+    let mut chain = descend(conn, &frame.bus_name, &frame.path, x, y, space).await?;
     let mut hit = chain.iter().any(|step| step.path == claim.path);
 
     // The frame will not hit-test a popup drawn above it (§5.1f), so a menu
@@ -243,7 +248,7 @@ pub(crate) async fn verify(
     // going to happen anyway pays nothing for it.
     if !hit {
         for root in retry_roots(conn, frame, claim).await {
-            let from_root = descend(conn, &claim.bus_name, &root, claim.x, claim.y, space).await?;
+            let from_root = descend(conn, &claim.bus_name, &root, x, y, space).await?;
             if from_root.is_empty() {
                 continue;
             }
@@ -268,7 +273,7 @@ pub(crate) async fn verify(
             // sidebar, where every row resolves straight to its own label
             // and 16 of 27 targets were refused for it. The ancestry is the
             // question the chain cannot answer.
-            Some(step) => match ancestry(conn, claim, step).await {
+            Some(step) => match ancestry(conn, claim, bounds, step).await {
                 Inside::Passive => Verdict::Inside(step.clone()),
                 Inside::Blocked(control) => Verdict::Covered(control),
                 Inside::Elsewhere => Verdict::Covered(step.clone()),
@@ -372,9 +377,15 @@ async fn passes(dbus: &zbus::Connection, bus: &str, step: &Step) -> bool {
 /// The name must match and must not be empty: two anonymous boxes on one
 /// spot prove nothing, and this is the one place §4.5 accepts a node it did
 /// not claim. Bounds are re-read rather than trusted, in the space that
-/// answered for them (`bus::extents_in`), because the claim's own rectangle
-/// was re-read the same way in check 1.
-async fn twin(dbus: &zbus::Connection, bus: &str, step: &Step, claim: &Claim) -> bool {
+/// answered for them (`bus::extents_in`), and compared with `now`, the
+/// claim's own rectangle as check 1 re-read it the same way.
+async fn twin(
+    dbus: &zbus::Connection,
+    bus: &str,
+    step: &Step,
+    claim: &Claim,
+    now: WindowRect,
+) -> bool {
     if claim.name.is_empty() || step.name != claim.name {
         return false;
     }
@@ -382,12 +393,17 @@ async fn twin(dbus: &zbus::Connection, bus: &str, step: &Step, claim: &Claim) ->
         return false;
     };
     match crate::bus::extents(dbus, &proxy).await {
-        Ok(b) => crate::filter::same_spot(b, claim.bounds),
+        Ok(b) => crate::filter::same_spot(b, now),
         Err(_) => false,
     }
 }
 
-async fn ancestry(conn: &AccessibilityConnection, claim: &Claim, hit: &Step) -> Inside {
+async fn ancestry(
+    conn: &AccessibilityConnection,
+    claim: &Claim,
+    now: WindowRect,
+    hit: &Step,
+) -> Inside {
     let dbus = conn.connection();
     let mut bus = claim.bus_name.clone();
     let mut step = hit.clone();
@@ -403,7 +419,7 @@ async fn ancestry(conn: &AccessibilityConnection, claim: &Claim, hit: &Step) -> 
             // drops one of two nodes that click the same spot; the hit-test
             // then answers with the one it dropped, and check 2 sees a
             // control it did not claim sitting on the claim's own pixel.
-            if twin(dbus, &bus, &step, claim).await {
+            if twin(dbus, &bus, &step, claim, now).await {
                 return Inside::Passive;
             }
             return Inside::Blocked(step);
@@ -569,7 +585,7 @@ pub(crate) async fn accessible<'a>(
         .map_err(|e| Error::Bus(format!("accessible proxy: {e}")))
 }
 
-async fn component<'a>(
+pub(crate) async fn component<'a>(
     dbus: &zbus::Connection,
     bus_name: &str,
     path: &str,

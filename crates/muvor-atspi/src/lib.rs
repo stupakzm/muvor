@@ -24,6 +24,7 @@ pub mod target;
 pub mod verify;
 
 mod bus;
+mod drift;
 mod pipeline;
 
 use std::sync::mpsc;

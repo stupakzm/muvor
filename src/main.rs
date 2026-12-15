@@ -2524,8 +2524,13 @@ fn dump(args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     );
     for (label, i) in labels.iter() {
         let t = &s.targets[i];
+        // GTK4 only: how far off the application's own answer was.
+        let drift = match t.drift {
+            (0, 0) => String::new(),
+            (x, y) => format!("  drift {x},{y}"),
+        };
         println!(
-            "  {label}  {:<16} {:<20} {}",
+            "  {label}  {:<16} {:<20} {}{drift}",
             t.role.to_string(),
             t.bounds.to_string(),
             t.name

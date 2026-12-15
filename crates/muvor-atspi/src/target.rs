@@ -198,7 +198,11 @@ pub struct Target {
     /// May be empty. M3 labels by position, not by name, so an unnamed target
     /// is still perfectly labellable — the name is for `--dump` and for §4.5.
     pub name: String,
+    /// Where it is drawn, as well as muvor can tell (`drift`).
     pub bounds: WindowRect,
+    /// The application's own coordinates minus `bounds`'. Not zero only on
+    /// GTK4, whose hit-test must be asked in its coordinates (§4.5).
+    pub drift: (i32, i32),
     pub provenance: Provenance,
     /// Identity for re-validation before the click (§4.5).
     pub bus_name: String,
