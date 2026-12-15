@@ -194,12 +194,30 @@ nothing, if something is missing. Then it:
 
 1. builds and installs [uictl](https://github.com/stupakzm/uictl) at the
    revision in `packaging/uictl-rev`, unless it is already installed, adds
-   muvor to `/etc/uictl/clients` and enables your `uictld@UID.socket`;
+   muvor to `/etc/uictl/clients`, loads the `uinput` kernel module and
+   enables your `uictld@UID.socket`;
 2. builds muvor and installs it as a root-owned `/usr/local/bin/muvor`;
 3. installs and enables the extension;
 4. installs the `muvor-daemon` user unit and an app-grid launcher.
 
-Running it again is safe, and is how to update. If something does not work
+### Tested on a fresh machine
+
+On 2026-12-15, in a new Debian 13.8 virtual machine (GNOME Shell 48.7 on
+Wayland, 6 CPU cores, 8 GB of memory, no GPU, one 1280×800 screen) with a
+new user account, the packages above plus `git` and Rust from rustup:
+
+| step | result |
+|---|---|
+| `tools/setup.sh` from a fresh clone | finished in 45 s, asking only for the sudo password |
+| log out, log in, `Alt+;` over GNOME Calculator | labels on its buttons: 102 ms the first time, 59–63 ms the next three |
+| type the labels of `1`, `+`, `2`, `=` | all four clicks landed, Calculator showed 3 |
+| start muvor from the app grid | labels on the window behind it |
+
+No reboot was needed. This ran on the accessibility tree alone, without the
+image detector's model. Calculator is the only app tried there, and no other
+distro or GNOME version has been tested this way.
+
+Running `setup.sh` again is safe, and is how to update. If something does not work
 afterwards, `muvor check` names what is wrong.
 
 The binary is root-owned because uictl accepts the client name `muvor` only
