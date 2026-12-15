@@ -14,8 +14,9 @@ cd "$(dirname "$0")/.."
 cargo build --release
 sudo install -o root -g root -m 0755 target/release/muvor /usr/local/bin/muvor
 # The running daemon holds the old binary until restarted (CLAUDE.md).
-# On a first install there is no unit yet: autostart-install.sh comes next.
-if systemctl --user cat muvor-daemon.service >/dev/null 2>&1; then
+# One that is not running stays so: on a new install it waits for the login
+# that loads the extension (autostart-install.sh).
+if systemctl --user is-active --quiet muvor-daemon.service; then
     systemctl --user restart muvor-daemon.service
 fi
 if [ -e "$HOME/.cargo/bin/muvor" ]; then

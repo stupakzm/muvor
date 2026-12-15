@@ -327,7 +327,14 @@ fn serve_on(
             Some(s)
         }
         Err(e) => {
-            println!("session not open yet ({e}) — retrying on the first request");
+            // The login race, not a fault: the shell loads extensions after
+            // this unit starts. `connect_until_reachable` waits for the same
+            // shell and reports it if it never answers.
+            if e.is::<crate::shell::Error>() {
+                println!("session waits for the shell extension — opening on the first request");
+            } else {
+                println!("session not open yet ({e}) — retrying on the first request");
+            }
             println!("  until it opens, nothing is being warmed at activation");
             None
         }

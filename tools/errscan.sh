@@ -97,8 +97,9 @@ ERR_RE='panicked at|JS ERROR|Gjs-CRITICAL|GLib-CRITICAL|Traceback|Segmentation f
 
 # Designed outcomes that are NOT faults. A refused click is muvor working:
 # §4.5 refuses rather than clicking the wrong thing, and recording that as an
-# error would bury the real ones within a day.
-OK_RE='REFUSED — nothing was clicked|A refused click is annoying|muvor: cancelled|would not click this|^ *rate  *REFUSED'
+# error would bury the real ones within a day. uictld's missing key policy is
+# the other one: muvor injects no keys, and every install starts without it.
+OK_RE='REFUSED — nothing was clicked|A refused click is annoying|muvor: cancelled|would not click this|^ *rate  *REFUSED|uictld: no key policy at '
 
 collect() {
     # journal: the two units

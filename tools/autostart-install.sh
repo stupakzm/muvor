@@ -38,6 +38,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 UNITS="$HOME/.config/systemd/user"
 BIN="$HOME/.local/bin"
+MUVOR_BIN="${MUVOR_BIN:-/usr/local/bin/muvor}"
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/muvor"
 NAMES=(muvor-daemon.service muvor-errscan.service muvor-errscan.timer)
 UICTLD="uictld@$(id -u).socket"
@@ -78,7 +79,7 @@ install|"") ;;
 esac
 
 # --- the binaries the units name must exist, or the login fails quietly -----
-[ -x /usr/local/bin/muvor ] || {
+[ -x "$MUVOR_BIN" ] || {
     echo "muvor is not installed. Run: bash '$REPO/tools/install-bin.sh'" >&2
     exit 1
 }
@@ -99,7 +100,15 @@ printf '%s\n' "$REPO" > "$STATE/repo"
 
 remove_old_uictld
 systemctl --user daemon-reload
-systemctl --user enable --now muvor-daemon.service muvor-errscan.timer
+systemctl --user enable --now muvor-errscan.timer
+# A shell that started before the extension was installed cannot load it, so
+# a daemon started now could only report its hotkey dead.
+if busctl --user status org.muvor.Shell >/dev/null 2>&1; then
+    systemctl --user enable --now muvor-daemon.service
+else
+    systemctl --user enable muvor-daemon.service
+    echo "muvor-daemon starts at your next login: this session has not loaded the extension"
+fi
 
 echo
 bash "$0" --status

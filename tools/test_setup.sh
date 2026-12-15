@@ -30,6 +30,7 @@ echo "systemctl \$*" >> "$M/log"
 case "\$*" in
     "cat uictld@.socket") [ -e "$M/uictl" ] ;;
     "--user cat"*) [ -e "$M/unit" ] ;;
+    "--user is-active"*) [ -e "$M/active" ] ;;
     "is-enabled"*) echo enabled ;;
 esac
 S
@@ -84,7 +85,13 @@ logged "applications/muvor.desktop"
 never "systemctl --user restart"
 grep -qxF "$LINE" "$M/etc/clients" || bad "$CASE: the registry has no muvor line"
 
-CASE=all-installed; fresh "$CASE"; touch "$M/uictl" "$M/unit"
+# setup run twice before the first relogin: the daemon is installed and waits
+# for that login. `restart` would start it where it can only report a fault.
+CASE=waiting-for-login; fresh "$CASE"; touch "$M/uictl" "$M/unit"
+setup || bad "$CASE: exit $?"$'\n'"$(cat "$M/out")"
+never "systemctl --user restart"
+
+CASE=all-installed; fresh "$CASE"; touch "$M/uictl" "$M/unit" "$M/active"
 printf 'uictl standard\n%s\n' "$LINE" > "$M/etc/clients"; cp "$M/etc/clients" "$M/before"
 echo "['a@b', 'muvor@muvor.local']" > "$M/enabled"
 setup || bad "$CASE: exit $?"$'\n'"$(cat "$M/out")"
