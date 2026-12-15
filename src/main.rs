@@ -2779,24 +2779,18 @@ fn click(args: &[&str], screen: (i64, i64)) -> Result<(), Box<dyn std::error::Er
 
 /// Measure the pixel → device mapping (§3.5).
 ///
-/// Three injections and three readbacks, ~5 ms, once at startup. The pointer
-/// is put back where it was found, because a tool that moves the pointer to
-/// answer a question the user did not ask is a tool that gets turned off.
+/// Four injections, ~5 ms, once at startup; a second or more when the
+/// compositor has not opened uictld's new pointer yet ([`geom::measure`]).
+/// The pointer is put back where it was found, because a tool that moves the
+/// pointer to answer a question the user did not ask is a tool that gets
+/// turned off.
 fn calibrate(
     shell: &shell::Shell,
     client: &mut Client,
 ) -> Result<geom::Mapping, Box<dyn std::error::Error>> {
     let max = client.abs_range_max();
     let home = shell.pointer()?;
-    let low = sample(shell, client, geom::LOW, geom::LOW)?;
-    let high = sample(shell, client, geom::HIGH, geom::HIGH)?;
-    let mapping = geom::Mapping::solve(
-        (geom::LOW, geom::LOW),
-        low,
-        (geom::HIGH, geom::HIGH),
-        high,
-        max,
-    )?;
+    let mapping = geom::measure(max, |d| sample(shell, client, d, d))?;
     let (hx, hy) = mapping.to_device(home.0, home.1);
     client.move_abs(hx, hy)?;
     Ok(mapping)
@@ -2807,8 +2801,8 @@ fn calibrate(
 /// Polling rather than sleeping a fixed interval: the compositor processes
 /// the event when it processes it, and a sleep long enough to be safe is
 /// three times longer than the wait usually is. The loop gives up quietly —
-/// an unchanged reading is not an error here, it is a *sample*, and
-/// [`geom::Mapping::solve`] is what refuses a fit made of two of them.
+/// an unchanged reading is not an error here, because the pointer may already
+/// have been there. [`geom::measure`] is what tells that from a lost move.
 fn sample(
     shell: &shell::Shell,
     client: &mut Client,
@@ -2969,7 +2963,7 @@ pub struct Session {
     client: Client,
     /// §3.5's fit. `None` until something needs it, then kept.
     ///
-    /// **Measuring it moves the pointer three times.** In a one-shot that
+    /// **Measuring it moves the pointer four times.** In a one-shot that
     /// happened before every overlay and the user saw it; here it happens
     /// once and the pointer is still from then on.
     mapping: Option<geom::Mapping>,

@@ -8,7 +8,7 @@
 //!
 //! So muvor does not encode an answer. It injects two known device
 //! coordinates, reads back where the pointer actually went, and solves the
-//! line through the two points. Three injections, once, and the result is
+//! line through the two points. Four injections, once, and the result is
 //! correct whatever mutter is doing this week.
 //!
 //! The readback is the extension's `Pointer` — `global.get_pointer()` in
@@ -34,6 +34,11 @@ pub enum Error {
     Degenerate { axis: char, at: i32 },
     /// The fit says the whole device range maps onto less than a pixel.
     Absurd { axis: char, span: f64 },
+    /// More device units put the pointer further left or up. No display does
+    /// that; a sample taken before its move landed does.
+    Backwards { axis: char },
+    /// The same injection never landed on the same pixel twice.
+    Unsettled,
 }
 
 impl std::fmt::Display for Error {
@@ -47,6 +52,15 @@ impl std::fmt::Display for Error {
             Self::Absurd { axis, span } => write!(
                 f,
                 "calibration: the device range covers {span:.1} px on {axis} — not a display"
+            ),
+            Self::Backwards { axis } => write!(
+                f,
+                "calibration: the pointer moved the wrong way on {axis} — it was read before it moved"
+            ),
+            Self::Unsettled => write!(
+                f,
+                "calibration: the pointer kept moving while it was being measured — \
+                 leave the mouse still and try again"
             ),
         }
     }
@@ -111,6 +125,11 @@ impl Mapping {
     ) -> Result<Self, Error> {
         let x = Axis::solve('x', lo.0, a.0, hi.0, b.0)?;
         let y = Axis::solve('y', lo.1, a.1, hi.1, b.1)?;
+        for (axis, line) in [('x', x), ('y', y)] {
+            if line.m < 0.0 {
+                return Err(Error::Backwards { axis });
+            }
+        }
         let m = Self { x, y, max };
         // A fit can be mathematically fine and physically nonsense — one
         // sample landing a pixel from the other produces a "display" tens of
@@ -159,6 +178,39 @@ impl Mapping {
             clamp(self.y.device(f64::from(py))),
         )
     }
+}
+
+/// How many times [`measure`] starts over. A round against a device nobody
+/// reads yet takes 0.1-0.3 s, so this waits a second or more for it.
+const ROUNDS: usize = 10;
+
+/// Fit the mapping through samples that repeat.
+///
+/// `sample` injects one device coordinate on both axes and reads back where
+/// the pointer is. uictld creates its pointer when the first client connects,
+/// and until the compositor has opened it, moves are lost: the reading is
+/// then wherever the pointer already was, and a fit through it can look like
+/// a display and aim every click of the session 100 px off (2026-12-15, the
+/// first hint after every login). So LOW is sampled on both sides of HIGH,
+/// and a round counts only when both readings agree.
+pub fn measure<E: From<Error>>(
+    max: u32,
+    mut sample: impl FnMut(i32) -> Result<(i32, i32), E>,
+) -> Result<Mapping, E> {
+    let mut failed = Error::Unsettled;
+    for _ in 0..ROUNDS {
+        let low = sample(LOW)?;
+        let high = sample(HIGH)?;
+        if sample(LOW)? != low {
+            failed = Error::Unsettled;
+            continue;
+        }
+        match Mapping::solve((LOW, LOW), low, (HIGH, HIGH), high, max) {
+            Ok(m) => return Ok(m),
+            Err(e) => failed = e,
+        }
+    }
+    Err(failed.into())
 }
 
 /// The fallback when there is no extension to read back from.
@@ -279,6 +331,61 @@ mod tests {
         // Mathematically a fine line, physically a 40 px screen.
         let e = Mapping::solve((LOW, LOW), (100, 100), (HIGH, HIGH), (120, 900), 32767);
         assert!(matches!(e, Err(Error::Absurd { axis: 'x', .. })), "{e:?}");
+    }
+
+    #[test]
+    fn a_mirrored_fit_is_refused() {
+        // What the first hint after a login measured on a 1280x800 screen:
+        // LOW was lost, so it read as the pointer's old place, 1152,720.
+        let e = Mapping::solve((LOW, LOW), (1152, 720), (HIGH, HIGH), (960, 600), 32767);
+        assert_eq!(e, Err(Error::Backwards { axis: 'x' }));
+    }
+
+    /// A 1920 px square stage whose compositor misses the first `lost` moves.
+    fn measure_after_losing(mut lost: usize, home: (i32, i32)) -> Result<(Mapping, usize), Error> {
+        let mut at = home;
+        let mut moves = 0;
+        let m = measure(32767, |d| {
+            moves += 1;
+            if lost > 0 {
+                lost -= 1;
+            } else {
+                at = (stage_1920(d), stage_1920(d));
+            }
+            Ok::<_, Error>(at)
+        })?;
+        Ok((m, moves))
+    }
+
+    #[test]
+    fn moves_lost_before_the_device_is_read_do_not_skew_the_fit() {
+        // 40,40 is the dangerous start: it fits a line that looks like a
+        // display. The others fit one that only looks wrong.
+        let edge = (stage_1920(HIGH), stage_1920(HIGH));
+        for home in [(40, 40), (1800, 1000), edge] {
+            for lost in 0..6 {
+                let (m, _) = measure_after_losing(lost, home).expect("fit");
+                let (w, h) = m.span();
+                let (ox, oy) = m.origin();
+                assert!(
+                    (w - 1919.0).abs() < 3.0 && (h - 1919.0).abs() < 3.0,
+                    "{lost} lost from {home:?}: {w}x{h}"
+                );
+                assert!(ox.abs() < 1.0 && oy.abs() < 1.0, "origin {ox},{oy}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_device_that_answers_is_measured_in_three_moves() {
+        let (_, moves) = measure_after_losing(0, (40, 40)).expect("fit");
+        assert_eq!(moves, 3);
+    }
+
+    #[test]
+    fn a_device_that_never_answers_is_an_error() {
+        let e = measure_after_losing(usize::MAX, (500, 500));
+        assert_eq!(e, Err(Error::Degenerate { axis: 'x', at: 500 }));
     }
 
     #[test]
