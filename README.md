@@ -205,24 +205,22 @@ nothing, if something is missing. Then it:
 On 2026-12-15, in new virtual machines (Wayland, no GPU, one 1280×800
 screen), each with a new user account and only the packages above plus `git`,
 a desktop and Rust from rustup. "Clicks" means: log out and in, press `Alt+;`
-over GNOME Calculator and type labels of its buttons. `setup.sh` installs uictl
-7bf2322, and two of its faults show here:
+over GNOME Calculator and type the labels of `1`, `+`, `2`, `=`; then the same
+after a reboot.
 
 | distro | GNOME | GTK | `tools/setup.sh` | clicks | after a reboot |
 |---|---|---|---|---|---|
 | Debian 13.8 | 48.7 | 4.18.6 | works | work | work |
-| Ubuntu 24.04 | 46.0 | 4.14.5 | works | work | **uictld does not start** |
-| Fedora 43 | 49.10 | 4.20.4 | works | **refused** | **refused** |
+| Ubuntu 24.04 | 46.0 | 4.14.5 | works | work | work |
+| Fedora 43 | 49.10 | 4.20.4 | works | work | work |
 
-- **Ubuntu:** uictl's AppArmor profile, first loaded by the reboot, stops
-  uictld from starting. With `flags=(attach_disconnected)` added to the
-  profile in that VM, the clicks worked after a reboot too.
-- **Fedora:** uictl 7bf2322 refuses every client when the system is on btrfs,
-  Fedora's default. uictl 6a859f1 fixes it: on a fresh disk with that
-  revision, the clicks worked, also after a reboot.
+- **uictl must be 318eed9 or newer**, which is what `setup.sh` installs. Older
+  ones refuse every client on btrfs, Fedora's default, and do not start on
+  Ubuntu after a reboot. `setup.sh` keeps a uictl that is already installed,
+  so update an older one yourself.
 - After the first install no reboot was needed, only the new login.
 - Labels took 59–76 ms on Debian and Fedora and about 150 ms on Ubuntu, each
-  after a slower first hint (102–284 ms).
+  after a slower first hint (81–337 ms).
 - This ran on the accessibility tree alone, without the image detector's model.
 
 **GTK4 positions.** From 4.15 on, GTK tells accessibility tools positions
